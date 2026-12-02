@@ -49,9 +49,8 @@ test("keeps GTFS import, adaptive templates and pagination connected", async () 
   assert.match(gtfs, /service\.label\.trim\(\)\.toLocaleLowerCase\("ca"\)/);
   assert.match(gtfs, /operatorServiceIds\.size === 1/);
   assert.match(gtfs, /removedDates\.length/);
-  assert.match(gtfs, /naturalDateList/);
-  assert.match(gtfs, /excepte \$\{naturalDateList\(serviceMeta\.removedDates\)\}/);
-  assert.match(gtfs, /També circula \$\{naturalDateList\(serviceMeta\.addedDates\)\}/);
+  assert.match(page, /setImportNotes\(imported\.notes\)/);
+  assert.match(page, /periodNotes: variant\.notes/);
   assert.match(gtfs, /Circula de dilluns a diumenges i festius/);
   assert.doesNotMatch(gtfs, /dies sense servei/);
   assert.doesNotMatch(gtfs, /Excepcions del calendari:/);

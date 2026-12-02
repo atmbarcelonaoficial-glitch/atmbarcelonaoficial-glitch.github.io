@@ -266,16 +266,19 @@ function calendarDays(row: Record<string, string>) {
     .map((day) => row[day] === "1");
 }
 
-function naturalDate(value: string) {
-  if (!/^\d{8}$/.test(value)) return value;
-  const day = Number(value.slice(6, 8));
-  const month = [
-    "gener", "febrer", "març", "abril", "maig", "juny",
-    "juliol", "agost", "setembre", "octubre", "novembre", "desembre",
-  ][Number(value.slice(4, 6)) - 1];
-  if (!month) return value;
-  const connector = /^[aeiouàèéíòóúh]/i.test(month) ? "d'" : "de ";
-  return `${day === 1 ? "l'1" : `el ${day}`} ${connector}${month}`;
+const monthNames = [
+  "gener", "febrer", "març", "abril", "maig", "juny",
+  "juliol", "agost", "setembre", "octubre", "novembre", "desembre",
+];
+
+function isCalendarDate(value: string) {
+  if (!/^\d{8}$/.test(value)) return false;
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(4, 6));
+  const day = Number(value.slice(6));
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return year > 0 && day > 0 && day <= (daysInMonth[month - 1] ?? 0);
 }
 
 function naturalList(values: string[]) {
@@ -283,42 +286,25 @@ function naturalList(values: string[]) {
   return `${values.slice(0, -1).join(", ")} i ${values[values.length - 1]}`;
 }
 
-function naturalDateList(values: string[]) {
-  const dates = [...new Set(values)].sort();
-  const validDates = dates.filter((value) => /^\d{8}$/.test(value));
-  const years = new Set(validDates.map((value) => value.slice(0, 4)));
-  if (validDates.length !== dates.length || years.size <= 1) return naturalList(dates.map(naturalDate));
-
-  const monthNames = [
-    "gener", "febrer", "març", "abril", "maig", "juny",
-    "juliol", "agost", "setembre", "octubre", "novembre", "desembre",
-  ];
-  const datesByYear = new Map<string, Map<number, number[]>>();
-  validDates.forEach((value) => {
-    const year = value.slice(0, 4);
-    const month = Number(value.slice(4, 6));
-    const day = Number(value.slice(6, 8));
-    const months = datesByYear.get(year) || new Map<number, number[]>();
-    const days = months.get(month) || [];
-    if (!days.includes(day)) days.push(day);
-    months.set(month, days);
-    datesByYear.set(year, months);
+function naturalDateList(values: string[], showYear: boolean) {
+  const months = new Map<string, string[]>();
+  for (const date of [...new Set(values)].sort()) {
+    const key = date.slice(0, 6);
+    const days = months.get(key) || [];
+    days.push(String(Number(date.slice(6))));
+    months.set(key, days);
+  }
+  const monthGroups = [...months];
+  const labels = monthGroups.map(([key, days], index) => {
+    const year = key.slice(0, 4);
+    const month = monthNames[Number(key.slice(4)) - 1];
+    const connector = /^[aeiou]/.test(month) ? "d'" : "de ";
+    const article = days[0] === "1" ? "l'" : "el ";
+    const nextYear = monthGroups[index + 1]?.[0].slice(0, 4);
+    return `${article}${naturalList(days)} ${connector}${month}${showYear && year !== nextYear ? ` de ${year}` : ""}`;
   });
-
-  return Array.from(datesByYear.entries()).flatMap(([year, months]) => {
-    const monthGroups = Array.from(months.entries()).map(([month, rawDays]) => {
-      const days = [...rawDays].sort((a, b) => a - b);
-      const dayList = days.length < 2
-        ? String(days[0])
-        : `${days.slice(0, -1).join(", ")} i ${days[days.length - 1]}`;
-      const monthName = monthNames[month - 1];
-      const connector = /^[aeiouàèéíòóúh]/i.test(monthName) ? "d'" : "de ";
-      const article = days[0] === 1 ? "l'" : "el ";
-      return `${article}${dayList} ${connector}${monthName}`;
-    });
-    monthGroups[monthGroups.length - 1] += ` de ${year}`;
-    return monthGroups;
-  }).join(", ");
+  const listYears = new Set(monthGroups.map(([key]) => key.slice(0, 4)));
+  return listYears.size > 1 ? labels.join(", ") : naturalList(labels);
 }
 
 function circulationText(meta: GtfsServiceMeta, fallbackLabel: string) {
@@ -399,22 +385,32 @@ export function parseGtfsFeed(option: GtfsFeedOption): GtfsDataset {
       removedDates: [],
     });
   });
+  let invalidExceptionRows = 0;
   csvRows(decode(entries["calendar_dates.txt"])).forEach((row) => {
-    if (!row.service_id) return;
+    const date = row.date?.trim();
+    const type = row.exception_type?.trim();
+    if (!row.service_id || !date || !isCalendarDate(date) || (type !== "1" && type !== "2")) {
+      invalidExceptionRows += 1;
+      return;
+    }
     if (!serviceLabels.has(row.service_id)) serviceLabels.set(row.service_id, "Calendari especial");
     const meta = serviceMeta.get(row.service_id) || {
-      startDate: row.date || "",
-      endDate: row.date || "",
+      startDate: "",
+      endDate: "",
       activeDays: [],
       addedDates: [],
       removedDates: [],
     };
-    if (row.date && (!meta.startDate || row.date < meta.startDate)) meta.startDate = row.date;
-    if (row.date && (!meta.endDate || row.date > meta.endDate)) meta.endDate = row.date;
-    if (row.date && row.exception_type === "1" && !meta.addedDates.includes(row.date)) meta.addedDates.push(row.date);
-    if (row.date && row.exception_type === "2" && !meta.removedDates.includes(row.date)) meta.removedDates.push(row.date);
+    if (type === "1") {
+      if (!meta.startDate || date < meta.startDate) meta.startDate = date;
+      if (!meta.endDate || date > meta.endDate) meta.endDate = date;
+      if (!meta.addedDates.includes(date)) meta.addedDates.push(date);
+    } else if (!meta.removedDates.includes(date)) {
+      meta.removedDates.push(date);
+    }
     serviceMeta.set(row.service_id, meta);
   });
+  if (invalidExceptionRows) validationWarnings.push(`${invalidExceptionRows} registres de calendar_dates.txt tenen un servei, una data o un tipus d’excepció no vàlids`);
 
   const knownTripIds = new Set(allTripRows.map((row) => row.trip_id).filter(Boolean));
   const knownStopIds = new Set(stops.keys());
@@ -601,8 +597,10 @@ export function importLine(dataset: GtfsDataset, routeId: string, direction: str
   const operatorServiceIds = new Set(dataset.trips.filter((trip) => operatorRouteIds.has(trip.routeId)).map((trip) => trip.serviceId));
   if (serviceMeta?.activeDays.length === 7 && operatorServiceIds.size === 1 && (serviceMeta.removedDates.length || serviceMeta.addedDates.length)) {
     const circulation = circulationText(serviceMeta, dataset.serviceLabels.get(serviceId) || "seleccionat");
-    const removedText = serviceMeta.removedDates.length ? `, excepte ${naturalDateList(serviceMeta.removedDates)}` : "";
-    const addedText = serviceMeta.addedDates.length ? ` També circula ${naturalDateList(serviceMeta.addedDates)}.` : "";
+    const years = new Set([serviceMeta.startDate, serviceMeta.endDate, ...serviceMeta.removedDates, ...serviceMeta.addedDates]
+      .filter(isCalendarDate).map((date) => date.slice(0, 4)));
+    const removedText = serviceMeta.removedDates.length ? `, excepte ${naturalDateList(serviceMeta.removedDates, years.size > 1)}` : "";
+    const addedText = serviceMeta.addedDates.length ? ` També circula ${naturalDateList(serviceMeta.addedDates, years.size > 1)}.` : "";
     notes.unshift(`${circulation}${removedText}.${addedText}`);
   }
   const firstTimes = tripIds.map((id) => calls.get(id)?.[0]?.time || "").filter(Boolean);
