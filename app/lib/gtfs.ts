@@ -77,6 +77,7 @@ export type LineStop = {
 
 export type LineImport = {
   stops: LineStop[];
+  tripStarts: string[];
   lineCode: string;
   routeLongName: string;
   lineColor: string;
@@ -355,7 +356,7 @@ export function parseGtfsFeed(option: GtfsFeedOption): GtfsDataset {
       id: row.trip_id,
       routeId: row.route_id,
       serviceId: row.service_id,
-      direction: row.direction_id || "0",
+      direction: normalizeDirection(row.direction_id),
       shapeId: row.shape_id || "",
       headsign: row.trip_headsign || "",
       wheelchair: row.wheelchair_accessible || "",
@@ -418,7 +419,7 @@ export function parseGtfsFeed(option: GtfsFeedOption): GtfsDataset {
   let invalidSequences = 0;
   eachCsvRow(decode(entries["stop_times.txt"]), (row) => {
     if (!knownTripIds.has(row.trip_id) || !knownStopIds.has(row.stop_id)) orphanStopTimes += 1;
-    if (!Number.isFinite(Number(row.stop_sequence))) invalidSequences += 1;
+    if (!readStopSequence(row.stop_sequence)) invalidSequences += 1;
   });
   if (orphanStopTimes) validationWarnings.push(`${orphanStopTimes} registres de stop_times.txt fan referència a viatges o parades inexistents`);
   if (invalidSequences) validationWarnings.push(`${invalidSequences} registres tenen un stop_sequence invàlid`);
@@ -458,14 +459,151 @@ export function parseGtfsFeed(option: GtfsFeedOption): GtfsDataset {
   };
 }
 
+function normalizeDirection(value?: string) {
+  const direction = value?.trim();
+  return direction === "0" || direction === "1" ? direction : "";
+}
+
+function readStopSequence(value: string) {
+  const sequence = value.trim();
+  return /^\d+$/.test(sequence) && Number.isSafeInteger(Number(sequence)) ? sequence : "";
+}
+
+type StopOccurrence = { stopId: string; key: string };
+type TripCall = StopOccurrence & { sequence: number; arrival: string; departure: string };
+type RoutePattern = { path: StopOccurrence[]; direction: string; trips: GtfsTrip[] };
+type RouteGroup = {
+  id: string;
+  label: string;
+  path: StopOccurrence[];
+  direction: string;
+  patterns: RoutePattern[];
+  trips: GtfsTrip[];
+};
+
+// Keep only the last opened route per feed. Switching period or direction reuses its stop_times index.
+const routeCache = new WeakMap<GtfsDataset, { routeId: string; groups: RouteGroup[]; calls: Map<string, TripCall[]>; badTrips: number }>();
+
+function closesLoop(path: StopOccurrence[]) {
+  return path.length > 2 && path[0].stopId === path[path.length - 1].stopId;
+}
+
+function mergeStopPaths(base: StopOccurrence[], variant: StopOccurrence[]) {
+  const keysA = new Set(base.map((call) => call.key));
+  const keysB = new Set(variant.map((call) => call.key));
+  const anchorsA = base.filter((call) => keysB.has(call.key));
+  const anchorsB = variant.filter((call) => keysA.has(call.key));
+  if (anchorsA.length < 2 && !(base.length === 1 && variant.length === 1 && anchorsA.length === 1)) return null;
+  if (anchorsA.some((call, index) => call.key !== anchorsB[index]?.key)) return null;
+
+  // Matching the first of two visits to a single visit from another trip can attach it to the wrong side of a loop.
+  const stopsA = new Set(base.map((call) => call.stopId));
+  const stopsB = new Set(variant.map((call) => call.stopId));
+  if (base.some((call) => stopsB.has(call.stopId) && !keysB.has(call.key))
+    || variant.some((call) => stopsA.has(call.stopId) && !keysA.has(call.key))) return null;
+
+  // Both paths retain their order as subsequences of the merged rows.
+  const path: StopOccurrence[] = [];
+  let a = 0;
+  let b = 0;
+  for (const anchor of anchorsA) {
+    while (base[a].key !== anchor.key) path.push(base[a++]);
+    while (variant[b].key !== anchor.key) path.push(variant[b++]);
+    path.push(anchor);
+    a += 1;
+    b += 1;
+  }
+  return path.concat(base.slice(a), variant.slice(b));
+}
+
+function routeTimetables(dataset: GtfsDataset, routeId: string) {
+  const cached = routeCache.get(dataset);
+  if (cached?.routeId === routeId) return cached;
+
+  const trips = dataset.trips.filter((trip) => trip.routeId === routeId);
+  const calls = new Map(trips.map((trip) => [trip.id, [] as TripCall[]]));
+  const invalidTrips = new Set<string>();
+  eachCsvRow(dataset.stopTimesText, (row) => {
+    const list = calls.get(row.trip_id);
+    if (!list) return;
+    const sequence = readStopSequence(row.stop_sequence);
+    if (!sequence || !row.stop_id) {
+      invalidTrips.add(row.trip_id);
+      return;
+    }
+    list.push({ stopId: row.stop_id, key: "", sequence: Number(sequence), arrival: row.arrival_time.trim(), departure: row.departure_time.trim() });
+  });
+
+  const patterns = new Map<string, RoutePattern>();
+  for (const trip of trips) {
+    const list = calls.get(trip.id)!;
+    list.sort((a, b) => a.sequence - b.sequence);
+    if (invalidTrips.has(trip.id) || !list.length || list.some((call, index) => index > 0 && call.sequence === list[index - 1].sequence)) {
+      invalidTrips.add(trip.id);
+      calls.delete(trip.id);
+      continue;
+    }
+    const occurrences = new Map<string, number>();
+    for (const call of list) {
+      const occurrence = (occurrences.get(call.stopId) || 0) + 1;
+      occurrences.set(call.stopId, occurrence);
+      call.key = `${call.stopId}\u001e${occurrence}`;
+    }
+    const key = JSON.stringify([trip.direction, list.map((call) => call.stopId)]);
+    const pattern = patterns.get(key) || { path: list, direction: trip.direction, trips: [] };
+    pattern.trips.push(trip);
+    patterns.set(key, pattern);
+  }
+
+  const groups: RouteGroup[] = [];
+  const orderedPatterns = [...patterns.entries()].sort(([keyA, a], [keyB, b]) =>
+    Number(Boolean(b.direction)) - Number(Boolean(a.direction)) || a.direction.localeCompare(b.direction)
+    || b.trips.length - a.trips.length || b.path.length - a.path.length || keyA.localeCompare(keyB));
+  for (const [, pattern] of orderedPatterns) {
+    const matches = groups.flatMap((group) => {
+      if (group.direction && pattern.direction && group.direction !== pattern.direction) return [];
+      const path = mergeStopPaths(group.path, pattern.path);
+      return path ? [{ group, path }] : [];
+    });
+    if (matches.length === 1) {
+      const { group, path } = matches[0];
+      group.path = path;
+      group.patterns.push(pattern);
+      group.trips = group.trips.concat(pattern.trips);
+    } else {
+      const preferredId = pattern.direction;
+      const id = preferredId && !groups.some((group) => group.id === preferredId) ? preferredId : `variant-${groups.length + 1}`;
+      const start = pattern.path[0].stopId;
+      const end = pattern.path[pattern.path.length - 1].stopId;
+      const stopName = (id: string) => dataset.stops.get(id)?.name || id;
+      const label = closesLoop(pattern.path) ? `Circular · ${stopName(start)}` : start === end ? stopName(start) : `${stopName(start)} → ${stopName(end)}`;
+      groups.push({ id, label, direction: preferredId, path: pattern.path, patterns: [pattern], trips: pattern.trips });
+    }
+  }
+
+  const labelCounts = new Map<string, number>();
+  for (const group of groups) labelCounts.set(group.label, (labelCounts.get(group.label) || 0) + 1);
+  const labelIndices = new Map<string, number>();
+  for (const group of groups) {
+    const count = labelCounts.get(group.label) || 1;
+    if (count < 2) continue;
+    const index = (labelIndices.get(group.label) || 0) + 1;
+    labelIndices.set(group.label, index);
+    group.label += ` · variant ${index}`;
+  }
+  const result = { routeId, groups, calls, badTrips: invalidTrips.size };
+  routeCache.set(dataset, result);
+  return result;
+}
+
 export function directionsFor(dataset: GtfsDataset, routeId: string) {
-  const directions = new Set(dataset.trips.filter((trip) => trip.routeId === routeId).map((trip) => trip.direction));
-  return Array.from(directions).sort();
+  return routeTimetables(dataset, routeId).groups.map(({ id, label }) => ({ id, label }));
 }
 
 export function servicesFor(dataset: GtfsDataset, routeId: string, direction: string) {
   const counts = new Map<string, number>();
-  dataset.trips.filter((trip) => trip.routeId === routeId && trip.direction === direction).forEach((trip) => {
+  const group = routeTimetables(dataset, routeId).groups.find((item) => item.id === direction);
+  group?.trips.forEach((trip) => {
     counts.set(trip.serviceId, (counts.get(trip.serviceId) || 0) + 1);
   });
   const sorted = Array.from(counts, ([id, count]) => ({ id, count, label: dataset.serviceLabels.get(id) || "Servei especial" }))
@@ -490,6 +628,14 @@ function displayTime(value: string) {
   return `${String(hour % 24).padStart(2, "0")}:${minutes}${hour >= 24 ? "⁺" : ""}`;
 }
 
+function startTime(calls: TripCall[]) {
+  return calls[0].departure || calls[0].arrival;
+}
+
+function callTime(call: TripCall, isLast: boolean) {
+  return isLast ? call.arrival || call.departure : call.departure || call.arrival;
+}
+
 function publicCode(route: GtfsRoute) {
   const embedded = route.longName.match(/^\s*\(([^)]+)\)/)?.[1];
   if (/^L\d{3,}$/i.test(route.shortName) && embedded) return embedded;
@@ -511,51 +657,23 @@ function suppliedInk(hex: string): "white" | "black" {
 export function importLine(dataset: GtfsDataset, routeId: string, direction: string, serviceId: string): LineImport {
   const route = dataset.routes.find((item) => item.id === routeId);
   if (!route) throw new Error("No s’ha trobat la línia seleccionada.");
-  let candidates = dataset.trips.filter((trip) => trip.routeId === routeId && trip.direction === direction && trip.serviceId === serviceId);
-  if (!candidates.length) candidates = dataset.trips.filter((trip) => trip.routeId === routeId && trip.direction === direction);
-
-  const candidateIds = new Set(candidates.map((trip) => trip.id));
-
-  type Call = { stopId: string; sequence: number; time: string; key: string };
-  const calls = new Map<string, Call[]>();
-  eachCsvRow(dataset.stopTimesText, (row) => {
-    if (!candidateIds.has(row.trip_id)) return;
-    const list = calls.get(row.trip_id) || [];
-    list.push({
-      stopId: row.stop_id,
-      sequence: Number(row.stop_sequence || list.length),
-      time: row.departure_time || row.arrival_time || "",
-      key: "",
-    });
-    calls.set(row.trip_id, list);
-  });
-  calls.forEach((list) => {
-    list.sort((a, b) => a.sequence - b.sequence);
-    const occurrences = new Map<string, number>();
-    list.forEach((call) => {
-      const occurrence = (occurrences.get(call.stopId) || 0) + 1;
-      occurrences.set(call.stopId, occurrence);
-      call.key = `${call.stopId}\u001e${occurrence}`;
-    });
-  });
-
-  const patterns = new Map<string, { ids: string[]; trips: string[] }>();
-  calls.forEach((list, tripId) => {
-    const ids = list.map((call) => call.stopId);
-    const key = ids.join("\u001f");
-    const pattern = patterns.get(key) || { ids, trips: [] };
-    pattern.trips.push(tripId);
-    patterns.set(key, pattern);
-  });
-  const dominant = Array.from(patterns.values()).sort((a, b) => b.ids.length - a.ids.length || b.trips.length - a.trips.length)[0];
-  if (!dominant) throw new Error("Aquesta selecció no conté hores de pas.");
-  const tripIds = candidates.map((trip) => trip.id).filter((tripId) => calls.has(tripId))
-    .sort((a, b) => timeValue(calls.get(a)?.[0]?.time || "") - timeValue(calls.get(b)?.[0]?.time || ""));
-  const closesAtOrigin = dominant.ids.length > 2 && dominant.ids[0] === dominant.ids[dominant.ids.length - 1];
-  const circular = closesAtOrigin || /circular/i.test(route.longName) || candidates.some((trip) => /circular/i.test(trip.headsign));
-  const referenceCalls = calls.get(dominant.trips[0]) || [];
-  const visibleCalls = closesAtOrigin ? referenceCalls.slice(0, -1) : referenceCalls;
-  const importedStops = visibleCalls.map((referenceCall): LineStop => {
+  const { groups, calls, badTrips } = routeTimetables(dataset, routeId);
+  const group = groups.find((item) => item.id === direction);
+  const candidates = group?.trips.filter((trip) => trip.serviceId === serviceId) || [];
+  if (!group || !candidates.length) throw new Error("Aquest sentit o variant no té expedicions per al període seleccionat.");
+  const departureOrder = (trip: GtfsTrip) => {
+    const time = startTime(calls.get(trip.id)!);
+    return time ? timeValue(time) : Infinity;
+  };
+  const sortedTrips = [...candidates].sort((a, b) => departureOrder(a) - departureOrder(b) || a.id.localeCompare(b.id));
+  const tripIds = sortedTrips.map((trip) => trip.id);
+  const tripCalls = tripIds.map((id) => calls.get(id)!);
+  const tripStarts = tripCalls.map(startTime).map((time) => time ? displayTime(time) : "—");
+  const timesByTrip = tripCalls.map((list) => new Map(list.map((call, index) => [call.key, callTime(call, index === list.length - 1)])));
+  const patterns = group.patterns.filter((pattern) => pattern.trips.some((trip) => trip.serviceId === serviceId));
+  const visibleKeys = new Set(patterns.flatMap((pattern) => pattern.path.map((call) => call.key)));
+  const circular = patterns.some((pattern) => closesLoop(pattern.path)) || /circular/i.test(route.longName) || candidates.some((trip) => /circular/i.test(trip.headsign));
+  const importedStops = group.path.filter((call) => visibleKeys.has(call.key)).map((referenceCall): LineStop => {
     const stopId = referenceCall.stopId;
     const stop = dataset.stops.get(stopId);
     return {
@@ -563,15 +681,14 @@ export function importLine(dataset: GtfsDataset, routeId: string, direction: str
       name: stop?.name || stopId,
       sourceKey: referenceCall.key,
       sourceStopId: stopId,
-      times: tripIds.map((tripId) => {
-        const call = calls.get(tripId)?.find((item) => item.key === referenceCall.key);
-        return call?.time ? displayTime(call.time) : "—";
+      times: timesByTrip.map((tripTimes) => {
+        const time = tripTimes.get(referenceCall.key);
+        return time ? displayTime(time) : "—";
       }),
     };
   });
 
-  const tripMeta = new Map(candidates.map((trip) => [trip.id, trip]));
-  const selectedTrip = tripMeta.get(tripIds[0]);
+  const selectedTrip = sortedTrips[0];
   const first = importedStops[0]?.name || route.longName;
   const last = importedStops[importedStops.length - 1]?.name || route.longName;
   const headsign = selectedTrip?.headsign || "";
@@ -583,7 +700,13 @@ export function importLine(dataset: GtfsDataset, routeId: string, direction: str
   if (!selectedTrip?.headsign) warnings.push("Destinació inferida amb les parades terminals");
   if (!route.color) warnings.push("Color corporatiu no informat; s’aplica el verd d’Emma");
   warnings.push(...dataset.warnings);
-  if (patterns.size > 1) warnings.push(`${patterns.size} variants de recorregut integrades; les parades no compartides es mostren amb un guió`);
+  if (badTrips) warnings.push(`${badTrips} expedicions d’aquesta línia no tenen una seqüència de parades vàlida`);
+  if (groups.length > 1 && !group.direction) warnings.push("Sentit no declarat al GTFS; les expedicions s’han separat segons l’ordre de les parades.");
+  if (group.direction && groups.some((other) => other !== group && other.direction === group.direction)) {
+    warnings.push("Aquest sentit té recorreguts amb ordres de parada incompatibles. Consulta les altres variants al selector.");
+  }
+  const distinctPaths = new Set(patterns.map((pattern) => JSON.stringify(pattern.path.map((call) => call.key))));
+  if (distinctPaths.size > 1) warnings.push(`${distinctPaths.size} variants compatibles; el guió indica que l’expedició no passa per la parada o que no hi té hora informada`);
 
   const notes: string[] = [];
   if (dataset.notesText) {
@@ -603,7 +726,7 @@ export function importLine(dataset: GtfsDataset, routeId: string, direction: str
     const addedText = serviceMeta.addedDates.length ? ` També circula ${naturalDateList(serviceMeta.addedDates, years.size > 1)}.` : "";
     notes.unshift(`${circulation}${removedText}.${addedText}`);
   }
-  const firstTimes = tripIds.map((id) => calls.get(id)?.[0]?.time || "").filter(Boolean);
+  const firstTimes = tripCalls.map(startTime).filter(Boolean);
   const nightTrips = firstTimes.filter((time) => {
     const hour = Number(time.split(":")[0]) % 24;
     return hour >= 20 || hour < 5;
@@ -611,6 +734,7 @@ export function importLine(dataset: GtfsDataset, routeId: string, direction: str
   const routeAgency = dataset.agencies.get(route.agencyId) || dataset.agencyName;
   return {
     stops: importedStops,
+    tripStarts,
     lineCode: publicCode(route),
     routeLongName: route.longName || [first, headsign || last].filter(Boolean).join(" — "),
     lineColor: color,
@@ -626,7 +750,7 @@ export function importLine(dataset: GtfsDataset, routeId: string, direction: str
     night: firstTimes.length > 0 && nightTrips / firstTimes.length > 0.5,
     accessible: candidates.some((trip) => trip.wheelchair === "1"),
     trips: tripIds.length,
-    patternCount: patterns.size,
+    patternCount: distinctPaths.size,
     notes: notes.slice(0, 3),
     warnings,
     frequencyBased: tripIds.some((tripId) => dataset.frequencyTripIds.has(tripId)),

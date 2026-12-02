@@ -63,7 +63,10 @@ test("keeps GTFS import, adaptive templates and pagination connected", async () 
   assert.match(page, /rowUnits > 44 \|\| tripCount > 18/);
   assert.match(page, /rowUnits > 32 \|\| tripCount > 14/);
   assert.match(page, /total:\s*1/);
-  assert.match(page, /paginate\(stops, 0, layout, frequency\)\[0\]/);
+  assert.match(page, /paginate\(stops, 0, layout, frequency, tripStarts\)\[0\]/);
+  assert.match(page, /tripStarts\.slice\(tripOffset, tripOffset \+ columnLimit\)/);
+  assert.match(page, /tripStarts\.map\(\(start, index\) => <th[^>]+><span>\{start\}/);
+  assert.match(page, /<b>Sentit o variant<\/b>/);
   assert.match(page, /stop\.times\.slice\(0, visibleTripCount\)/);
   assert.match(page, /charsPerRow/);
   assert.match(page, /CONTINUACIÓ/);

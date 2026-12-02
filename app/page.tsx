@@ -264,6 +264,7 @@ function parseCSV(text: string): Stop[] {
 
 type PagePlan = {
   stops: Stop[];
+  tripStarts: string[];
   stopOffset: number;
   tripOffset: number;
   current: number;
@@ -282,9 +283,11 @@ type RenderedVersion = {
   periodNotes: string[];
 };
 
-function paginate(stops: Stop[], current: number, layout: Layout, frequency: boolean): PagePlan[] {
+function paginate(stops: Stop[], current: number, layout: Layout, frequency: boolean, sourceStarts: string[] = []): PagePlan[] {
   const rowLimit = layout === "table" ? 44 : 36;
   const tripCount = Math.max(...stops.map((stop) => stop.times.length), 0);
+  const tripStarts = Array.from({ length: tripCount }, (_, index) =>
+    sourceStarts[index] ?? stops.find((stop) => stop.times[index] && stop.times[index] !== "—")?.times[index] ?? "—");
   const columnLimit = layout === "table" ? (tripCount <= 20 ? 20 : 18) : (tripCount <= 12 ? 12 : 10);
   const charsPerRow = layout === "table" ? 54 : 38;
   const stopChunks: { offset: number; stops: Stop[] }[] = [];
@@ -312,19 +315,20 @@ function paginate(stops: Stop[], current: number, layout: Layout, frequency: boo
     const from = stopChunk.offset + 1;
     const to = stopChunk.offset + stopChunk.stops.length;
     const timeLabel = frequency || tripOffsets.length === 1 ? "" : ` · expedicions ${tripOffset + 1}–${Math.min(tripOffset + columnLimit, tripCount)}`;
-    return { stops: pageStops, stopOffset: stopChunk.offset, tripOffset, current: localCurrent, page: 0, total: 0, section: `Parades ${from}–${to}${timeLabel}`, selectedStop: current >= 0 ? stops[current] : undefined };
+    return { stops: pageStops, tripStarts: frequency ? tripStarts : tripStarts.slice(tripOffset, tripOffset + columnLimit), stopOffset: stopChunk.offset, tripOffset, current: localCurrent, page: 0, total: 0, section: `Parades ${from}–${to}${timeLabel}`, selectedStop: current >= 0 ? stops[current] : undefined };
   }));
   return raw.map((page, index) => ({ ...page, page: index + 1, total: raw.length }));
 }
 
-function singlePageOverview(stops: Stop[], layout: Layout, frequency: boolean): PagePlan {
-  const firstStopPage = paginate(stops, 0, layout, frequency)[0];
+function singlePageOverview(stops: Stop[], layout: Layout, frequency: boolean, tripStarts: string[]): PagePlan {
+  const firstStopPage = paginate(stops, 0, layout, frequency, tripStarts)[0];
   const visibleTripCount = Math.max(...(firstStopPage?.stops || []).map((stop) => stop.times.length), 0);
   return {
     stops: stops.map((stop) => ({
       ...stop,
       times: frequency ? stop.times : stop.times.slice(0, visibleTripCount),
     })),
+    tripStarts: firstStopPage.tripStarts,
     stopOffset: 0,
     tripOffset: 0,
     current: -1,
@@ -420,6 +424,7 @@ export default function Home() {
   const [gtfsMessage, setGtfsMessage] = useState("");
   const [importWarnings, setImportWarnings] = useState<string[]>([]);
   const [importNotes, setImportNotes] = useState<string[]>([]);
+  const [importTripStarts, setImportTripStarts] = useState<string[]>([]);
   const [importedTrips, setImportedTrips] = useState(0);
   const [gtfsUsesFrequencies, setGtfsUsesFrequencies] = useState(false);
   const [exportPage, setExportPage] = useState<RenderedVersion | null>(null);
@@ -465,46 +470,38 @@ export default function Home() {
     return () => window.clearTimeout(timer);
   }, [lastRemoved]);
 
-  const allTrips = useMemo(() => {
-    const max = Math.max(...stops.map((s) => s.times.length), 0);
-    return Array.from({ length: max }, (_, trip) => stops.map((s) => s.times[trip] || "—"));
-  }, [stops]);
   const effectiveCircular = routeShape === "circular" || (routeShape === "auto" && detectedCircular);
   const useFrequency = scheduleMode === "frequency" || (scheduleMode === "auto" && gtfsUsesFrequencies);
   const effectiveLayout = layout;
-  const physicalStops = useMemo(() => stops.filter((stop, index) => stops.findIndex((candidate) => samePhysicalStop(candidate, stop)) === index), [stops]);
-  const periodVariants = useMemo(() => periodMode === "all" && allPeriodImports.length
-    ? allPeriodImports.map((item) => ({ label: item.period, stops: item.stops, notes: item.notes }))
-    : [{ label: period, stops, notes: importNotes }], [periodMode, allPeriodImports, period, stops, importNotes]);
+  const periodVariants = useMemo(() => (periodMode === "all" && allPeriodImports.length
+    ? allPeriodImports.map((item) => ({ label: item.period, stops: item.stops, notes: item.notes, tripStarts: item.tripStarts }))
+    : [{ label: period, stops, notes: importNotes, tripStarts: importTripStarts }]).map((variant) => ({
+      ...variant,
+      physicalStopIndices: variant.stops.flatMap((stop, index) => variant.stops.findIndex((candidate) => samePhysicalStop(candidate, stop)) === index ? [index] : []),
+    })), [periodMode, allPeriodImports, period, stops, importNotes, importTripStarts]);
   const overviewVariant = useMemo(() => periodVariants.find((variant) => variant.label === period) || periodVariants[0], [periodVariants, period]);
-  const pages = useMemo(() => generalView && overviewVariant
-    ? [singlePageOverview(overviewVariant.stops, effectiveLayout, useFrequency)]
-    : periodVariants.flatMap((variant) => {
-      const selected = stops[current];
-      const variantCurrent = Math.max(0, variant.stops.findIndex((stop) => sameStopOccurrence(stop, selected)));
-      return paginate(variant.stops, variantCurrent, effectiveLayout, useFrequency);
-    }), [periodVariants, overviewVariant, stops, current, generalView, effectiveLayout, useFrequency]);
   const currentRenderedVersions = useMemo<RenderedVersion[]>(() => {
     if (generalView && overviewVariant) {
-      return [{ page: singlePageOverview(overviewVariant.stops, effectiveLayout, useFrequency), stop: undefined, stopIndex: -1, overview: true, periodLabel: overviewVariant.label, periodNotes: overviewVariant.notes }];
+      return [{ page: singlePageOverview(overviewVariant.stops, effectiveLayout, useFrequency, overviewVariant.tripStarts), stop: undefined, stopIndex: -1, overview: true, periodLabel: overviewVariant.label, periodNotes: overviewVariant.notes }];
     }
     return periodVariants.flatMap((variant) => {
       const selected = stops[current];
-      const stopIndex = Math.max(0, variant.stops.findIndex((stop) => sameStopOccurrence(stop, selected)));
-      return paginate(variant.stops, stopIndex, effectiveLayout, useFrequency).map((page) => ({ page, stop: variant.stops[stopIndex], stopIndex, overview: false, periodLabel: variant.label, periodNotes: variant.notes }));
+      const occurrence = variant.stops.findIndex((stop) => sameStopOccurrence(stop, selected));
+      const stopIndex = occurrence >= 0 ? occurrence : variant.stops.findIndex((stop) => samePhysicalStop(stop, selected));
+      return paginate(variant.stops, stopIndex, effectiveLayout, useFrequency, variant.tripStarts).map((page) => ({ page, stop: variant.stops[stopIndex], stopIndex, overview: stopIndex < 0, periodLabel: variant.label, periodNotes: variant.notes }));
     });
   }, [periodVariants, overviewVariant, stops, current, generalView, effectiveLayout, useFrequency]);
   const allRenderedVersions = useMemo<RenderedVersion[]>(() => periodVariants.flatMap((variant) => [
-      { page: singlePageOverview(variant.stops, effectiveLayout, useFrequency), stop: undefined, stopIndex: -1, overview: true, periodLabel: variant.label, periodNotes: variant.notes },
-      ...physicalStops.flatMap((physicalStop) => {
-        const stopIndex = Math.max(0, variant.stops.findIndex((stop) => samePhysicalStop(stop, physicalStop)));
+      { page: singlePageOverview(variant.stops, effectiveLayout, useFrequency, variant.tripStarts), stop: undefined, stopIndex: -1, overview: true, periodLabel: variant.label, periodNotes: variant.notes },
+      ...variant.physicalStopIndices.flatMap((stopIndex) => {
         const stop = variant.stops[stopIndex];
-        return paginate(variant.stops, stopIndex, effectiveLayout, useFrequency).map((page) => ({ page, stop, stopIndex, overview: false, periodLabel: variant.label, periodNotes: variant.notes }));
+        return paginate(variant.stops, stopIndex, effectiveLayout, useFrequency, variant.tripStarts).map((page) => ({ page, stop, stopIndex, overview: false, periodLabel: variant.label, periodNotes: variant.notes }));
       }),
-    ]), [periodVariants, physicalStops, effectiveLayout, useFrequency]);
+    ]), [periodVariants, effectiveLayout, useFrequency]);
+  const pages = currentRenderedVersions;
   const renderedVersions = exportPage ? [exportPage] : currentRenderedVersions;
-  const directionOptions = dataset ? directionsFor(dataset, selectedRoute) : [];
-  const serviceOptions = dataset ? servicesFor(dataset, selectedRoute, selectedDirection) : [];
+  const directionOptions = useMemo(() => dataset && selectedRoute ? directionsFor(dataset, selectedRoute) : [], [dataset, selectedRoute]);
+  const serviceOptions = useMemo(() => dataset && selectedRoute ? servicesFor(dataset, selectedRoute, selectedDirection) : [], [dataset, selectedRoute, selectedDirection]);
   const routeSearchOptions = useMemo(() => {
     if (!dataset) return [];
     const query = normalizeRouteSearch(routeQuery);
@@ -522,7 +519,7 @@ export default function Home() {
       .slice(0, 12);
   }, [dataset, routeQuery]);
   const versionCount = stops.length
-    ? (generalView ? 1 : periodVariants.reduce((total) => total + physicalStops.length + 1, 0))
+    ? (generalView ? 1 : periodVariants.reduce((total, variant) => total + variant.physicalStopIndices.length + 1, 0))
     : 0;
 
   const updateStop = (index: number, key: "name" | "code", value: string) => {
@@ -531,6 +528,7 @@ export default function Home() {
 
   const updateStopTimes = (index: number, value: string) => {
     const times = value.split(/[;,\s]+/).map((time) => time.trim().replace(".", ":")).filter(Boolean);
+    setImportTripStarts([]);
     setStops((old) => old.map((stop, stopIndex) => stopIndex === index ? { ...stop, times } : stop));
   };
 
@@ -622,6 +620,7 @@ export default function Home() {
       try {
         const imported = importLine(source, routeId, direction, serviceId);
         setStops(imported.stops);
+        setImportTripStarts(imported.tripStarts);
         setCurrent(0);
         setLineCode(imported.lineCode);
         setLineTitle(imported.routeLongName);
@@ -657,7 +656,7 @@ export default function Home() {
         const parsed = parseGtfsFeed(option);
         const firstRoute = parsed.routes[0];
         if (!firstRoute) throw new Error("Aquest feed no conté línies d’autobús.");
-        const direction = directionsFor(parsed, firstRoute.id)[0] || "0";
+        const direction = directionsFor(parsed, firstRoute.id)[0]?.id || "";
         const service = servicesFor(parsed, firstRoute.id, direction)[0]?.id || "";
         setDataset(parsed);
         setSelectedRoute(firstRoute.id);
@@ -697,7 +696,7 @@ export default function Home() {
   const changeRoute = (routeId: string) => {
     if (!dataset) return;
     const route = dataset.routes.find((item) => item.id === routeId);
-    const direction = directionsFor(dataset, routeId)[0] || "0";
+    const direction = directionsFor(dataset, routeId)[0]?.id || "";
     const service = servicesFor(dataset, routeId, direction)[0]?.id || "";
     setSelectedRoute(routeId);
     setRouteQuery(route ? routeSearchLabel(route) : "");
@@ -752,12 +751,12 @@ export default function Home() {
         const workbook = XLSX.read(await file.arrayBuffer(), { type: "array" });
         const sheet = workbook.Sheets[workbook.SheetNames[0]];
         const parsed = parseCSV(XLSX.utils.sheet_to_csv(sheet));
-        if (parsed.length) { setStops(parsed); setCurrent(0); }
+        if (parsed.length) { setStops(parsed); setImportTripStarts([]); setCurrent(0); }
         else throw new Error("La plantilla no conté cap parada.");
         return;
       }
       const parsed = parseCSV(await file.text());
-      if (parsed.length) { setStops(parsed); setCurrent(0); }
+      if (parsed.length) { setStops(parsed); setImportTripStarts([]); setCurrent(0); }
       else throw new Error("La plantilla no conté cap parada.");
     } catch (error) {
       alert(error instanceof Error ? error.message : "No s’ha pogut importar la plantilla Emma.");
@@ -897,6 +896,7 @@ export default function Home() {
     setGtfsMessage("");
     setImportWarnings([]);
     setImportNotes([]);
+    setImportTripStarts([]);
     setImportedTrips(0);
     setGtfsUsesFrequencies(false);
     setAllPeriodImports([]);
@@ -1009,7 +1009,7 @@ export default function Home() {
             {feedOptions.length > 1 && !dataset && <div className="feed-picker"><b>Feeds disponibles</b>{feedOptions.map((feed) => <button key={feed.name} onClick={() => chooseDataset(feed)}><span>▤</span><span><b>{feed.name.replace(/\.zip$/i, "")}</b><small>Obre i analitza aquest feed</small></span><i>→</i></button>)}</div>}
             {dataset && <>
               <div className="gtfs-summary"><div><strong>{dataset.diagnostics.routes}</strong><span>línies bus</span></div><div><strong>{dataset.diagnostics.stops.toLocaleString("ca")}</strong><span>parades</span></div><div><strong>{dataset.diagnostics.trips.toLocaleString("ca")}</strong><span>viatges</span></div></div>
-              <section className="gtfs-selection"><span>02 · SELECCIÓ</span><label className="route-search"><b>Cerca ràpida</b><span className="route-search-field"><i aria-hidden="true">⌕</i><input type="search" list="gtfs-route-suggestions" value={routeQuery} placeholder="Codi, nom o destinació…" autoComplete="off" onChange={(event) => { const value = event.target.value; setRouteQuery(value); const normalized = normalizeRouteSearch(value); const exact = dataset.routes.find((route) => normalizeRouteSearch(routeSearchLabel(route)) === normalized || normalizeRouteSearch(route.shortName || route.id) === normalized); if (exact && exact.id !== selectedRoute) changeRoute(exact.id); }} onKeyDown={(event) => { if (event.key === "Enter" && routeSearchOptions[0]) { event.preventDefault(); changeRoute(routeSearchOptions[0].route.id); } }} /></span><small>Escriu part del codi, el nom o la destinació.</small><datalist id="gtfs-route-suggestions">{routeSearchOptions.map(({ route, label }) => <option value={label} key={route.id} />)}</datalist></label><label><b>Totes les línies</b><select value={selectedRoute} onChange={(event) => changeRoute(event.target.value)}>{dataset.routes.map((route) => <option value={route.id} key={route.id}>{routeSearchLabel(route)}</option>)}</select></label><div className="two"><label><b>Sentit</b><select value={selectedDirection} onChange={(event) => changeDirection(event.target.value)}>{directionOptions.map((direction) => <option value={direction} key={direction}>Sentit {Number(direction) + 1}</option>)}</select></label><label><b>Període</b><select value={selectedService} onChange={(event) => changeService(event.target.value)}>{serviceOptions.map((service) => <option value={service.id} key={service.id}>{service.label} · {service.count}</option>)}</select></label></div></section>
+              <section className="gtfs-selection"><span>02 · SELECCIÓ</span><label className="route-search"><b>Cerca ràpida</b><span className="route-search-field"><i aria-hidden="true">⌕</i><input type="search" list="gtfs-route-suggestions" value={routeQuery} placeholder="Codi, nom o destinació…" autoComplete="off" onChange={(event) => { const value = event.target.value; setRouteQuery(value); const normalized = normalizeRouteSearch(value); const exact = dataset.routes.find((route) => normalizeRouteSearch(routeSearchLabel(route)) === normalized || normalizeRouteSearch(route.shortName || route.id) === normalized); if (exact && exact.id !== selectedRoute) changeRoute(exact.id); }} onKeyDown={(event) => { if (event.key === "Enter" && routeSearchOptions[0]) { event.preventDefault(); changeRoute(routeSearchOptions[0].route.id); } }} /></span><small>Escriu part del codi, el nom o la destinació.</small><datalist id="gtfs-route-suggestions">{routeSearchOptions.map(({ route, label }) => <option value={label} key={route.id} />)}</datalist></label><label><b>Totes les línies</b><select value={selectedRoute} onChange={(event) => changeRoute(event.target.value)}>{dataset.routes.map((route) => <option value={route.id} key={route.id}>{routeSearchLabel(route)}</option>)}</select></label><label><b>Sentit o variant</b><select value={selectedDirection} onChange={(event) => changeDirection(event.target.value)}>{directionOptions.map(({ id, label }) => <option value={id} key={id}>{label}</option>)}</select></label><label><b>Període</b><select value={selectedService} onChange={(event) => changeService(event.target.value)}>{serviceOptions.map((service) => <option value={service.id} key={service.id}>{service.label} · {service.count}</option>)}</select></label></section>
               <section className="diagnosis"><header><span>03 · DIAGNOSI</span><b>Peça preparada</b></header><dl><div><dt>Recorregut</dt><dd>{detectedCircular ? "Circular" : "Normal"}</dd></div><div><dt>Expedicions</dt><dd>{importedTrips}</dd></div><div><dt>Horari</dt><dd>{useFrequency ? "Freqüències" : "Exacte"}</dd></div><div><dt>Sortida</dt><dd>{pages.length} {pages.length === 1 ? "pàgina" : "pàgines"}</dd></div></dl>{importWarnings.length > 0 && <ul>{importWarnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}</section>
             </>}
             <details className="legacy-import"><summary>Importació manual de suport</summary><button className="upload" onClick={() => legacyFileRef.current?.click()}><span>↑</span><b>Importa una plantilla Emma</b><small>CSV o Excel amb una fila per parada</small></button><button className="download-template" onClick={downloadEmmaTemplate}>↓ Descarrega la plantilla CSV</button><input ref={legacyFileRef} type="file" accept=".csv,.xlsx,.xls" hidden onChange={(e) => handleFile(e.target.files?.[0])} /></details>
@@ -1179,7 +1179,7 @@ function TimetablePage({ page, layout, circular, frequency, currentStop, overvie
         <div className="schedule-area">
           {!overview && currentStop && <div className="you-are"><i className="stop-marker-icon" aria-hidden="true" /><b>{currentStop.name}</b><HereTag /></div>}
           <div className="schedule-title"><div><small>{frequency ? "FREQÜÈNCIES ORIENTATIVES" : "HORARIS DE PAS APROXIMATS"}</small><h2>{period}</h2></div><span className="service-pill"><span aria-hidden="true">{night ? "☾" : "☀"}</span><b>{night ? "Servei nocturn" : "Servei diürn"}</b></span></div>
-          {frequency ? <FrequencyTable times={currentTimes} /> : <ScheduleTable stops={page.stops} trips={trips} currentStop={page.selectedStop} showHereLabel={!overview} />}
+          {frequency ? <FrequencyTable times={currentTimes} /> : <ScheduleTable stops={page.stops} trips={trips} tripStarts={page.tripStarts} currentStop={page.selectedStop} showHereLabel={!overview} />}
           <div className="notes"><b>Informació important</b><p>{notes[0] || "Els horaris estan subjectes a les incidències i contratemps de la via pública. Consulta les alteracions del servei abans de viatjar."}</p></div>
         </div>
       </div>
@@ -1230,9 +1230,23 @@ function FrequencyTable({ times, compact = false }: { times: string[]; compact?:
   </div>;
 }
 
-function ScheduleTable({ stops, trips, currentStop, showHereLabel }: { stops: Stop[]; trips: string[][]; currentStop?: Stop; showHereLabel: boolean }) {
+function ScheduleTable({ stops, trips, tripStarts, currentStop, showHereLabel }: { stops: Stop[]; trips: string[][]; tripStarts: string[]; currentStop?: Stop; showHereLabel: boolean }) {
   const density = trips.length > 16 ? "hours-ultra" : trips.length > 10 ? "hours-dense" : "";
-  return <div className={`table-scroll ${density}`}><table className="transposed-table"><thead><tr><th className="stop-column"><small>RECORREGUT</small><span>Parada</span></th>{trips.map((trip, i) => <th key={i}><span>{trip.find((value) => value !== "—") || "—"}</span></th>)}</tr></thead><tbody>{stops.map((stop, stopIndex) => { const isHere = samePhysicalStop(stop, currentStop); return <tr className={isHere ? "active-row" : ""} key={stop.sourceKey || stopIndex}><th scope="row" className="stop-name">{showHereLabel && isHere && <HereTag compact />}<span>{stop.name}</span></th>{trips.map((trip, tripIndex) => <td key={tripIndex}><span>{trip[stopIndex] || "—"}</span></td>)}</tr>; })}</tbody></table></div>;
+  return <div className={`table-scroll ${density}`}>
+    <table className="transposed-table">
+      <thead><tr>
+        <th className="stop-column" scope="col"><small>RECORREGUT</small><span>Parada</span></th>
+        {tripStarts.map((start, index) => <th key={index} scope="col"><span>{start}</span></th>)}
+      </tr></thead>
+      <tbody>{stops.map((stop, stopIndex) => {
+        const isHere = samePhysicalStop(stop, currentStop);
+        return <tr className={isHere ? "active-row" : ""} key={stop.sourceKey || stopIndex}>
+          <th scope="row" className="stop-name">{showHereLabel && isHere && <HereTag compact />}<span>{stop.name}</span></th>
+          {trips.map((trip, tripIndex) => <td key={tripIndex}><span>{trip[stopIndex] || "—"}</span></td>)}
+        </tr>;
+      })}</tbody>
+    </table>
+  </div>;
 }
 
 function HereTag({ compact = false, direction = "left", className = "", style }: { compact?: boolean; direction?: "left" | "right"; className?: string; style?: React.CSSProperties }) {
