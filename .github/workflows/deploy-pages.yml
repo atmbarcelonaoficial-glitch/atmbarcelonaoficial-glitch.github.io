@@ -34,7 +34,15 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build static site
-        run: pnpm build
+        run: |
+          if [ -z "$NEXT_PUBLIC_EMMA_SUPABASE_URL" ] || [ -z "$NEXT_PUBLIC_EMMA_SUPABASE_PUBLISHABLE_KEY" ]; then
+            echo "::error::Falten les variables públiques de Supabase per publicar Emma."
+            exit 1
+          fi
+          pnpm build
+        env:
+          NEXT_PUBLIC_EMMA_SUPABASE_URL: ${{ vars.EMMA_SUPABASE_URL }}
+          NEXT_PUBLIC_EMMA_SUPABASE_PUBLISHABLE_KEY: ${{ vars.EMMA_SUPABASE_PUBLISHABLE_KEY }}
 
       - name: Disable Jekyll processing
         run: touch dist/client/.nojekyll

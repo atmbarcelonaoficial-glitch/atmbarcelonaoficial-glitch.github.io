@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext dev",
+    "demo": "NEXT_PUBLIC_EMMA_LOCAL_DEMO=1 WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext dev --host 127.0.0.1 --port 3018",
     "build": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext build",
     "start": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext start",
     "test": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext build && node --test tests/*.test.mjs",
@@ -15,6 +16,7 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
+    "@supabase/supabase-js": "2.120.0",
     "drizzle-orm": "0.45.2",
     "fflate": "0.7.5",
     "html2canvas": "^1.4.1",

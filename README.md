@@ -13,7 +13,10 @@ públic modulars, accessibles i preparats per imprimir.
 - Paginació automàtica dels horaris extensos.
 - Personalització visual i modes de servei diürn i nocturn.
 
-Les dades GTFS no surten del dispositiu mentre no s’hi connecti un backend.
+Sense Supabase configurat, Emma funciona en local i els GTFS no surten del
+navegador. Amb Supabase, el processament continua sent al navegador, però
+l’original ZIP i les edicions es desen al compte i es recuperen des d’**Els meus
+projectes**. Cada ZIP nou comença un projecte independent.
 
 ## Desenvolupament local
 
@@ -25,6 +28,27 @@ npm run dev
 ```
 
 El projecte queda disponible a `http://localhost:3000`.
+
+### Demo local de comptes i projectes
+
+`pnpm demo` obre [Emma en local](http://127.0.0.1:3018/). L’accés amb
+Google és simulat. Amb correu es pot crear un compte amb dades de prova,
+canviar-ne el nom o la contrasenya i eliminar-lo. Els comptes, projectes,
+carpetes i GTFS es desen en aquest navegador (IndexedDB), no a Supabase.
+
+Per provar la recuperació: entra, crea una carpeta o deixa el projecte sense
+carpeta, fes **Nou horari → Carrega un GTFS de mostra**, edita’l i prem **Desa**.
+Torna a **Els meus projectes** i obre’l: es recuperen el GTFS i les edicions,
+amb el mateix disseny, parades, període, vista i zoom. El menú de tres punts
+permet canviar el nom, moure o eliminar un projecte.
+La vista principal mostra les carpetes primer i els projectes independents
+sota seu. Obre una carpeta per veure els projectes que conté.
+
+El mode de demo només funciona en loopback i està desactivat per defecte.
+No fa cap canvi al projecte de Supabase ni al web publicat.
+
+El botó rodó del perfil obre el compte, els projectes, l’ajuda i la pàgina
+**El projecte**. El formulari d’ajuda simula l’enviament en la demo.
 
 ## Verificació
 
@@ -55,3 +79,65 @@ git push -u origin main
 ```
 
 La publicació resultant estarà disponible a `https://<compte>.github.io`.
+
+### Accés i projectes al núvol
+
+1. Crea un projecte Supabase dedicat, amb la Data API activa. Aplica la migració
+   de `supabase/migrations/` amb la CLI de Supabase, verificant primer el
+   projecte enllaçat. Crea la taula privada de projectes i el bucket privat
+   d’originals; les polítiques RLS aïllen els projectes i fitxers per compte.
+2. A **Authentication → URL Configuration**, configura el **Site URL** i els
+   **Redirect URLs** amb l’URL exacte de producció
+   (`https://atmbarcelonaoficial-glitch.github.io/`). Afegeix l’URL local només
+   al projecte de prova si el necessites.
+3. Habilita els registres i el proveïdor Email amb confirmació, sense sessions
+   anònimes. Configura
+   [un servidor SMTP propi](https://supabase.com/docs/guides/auth/auth-smtp) amb
+   un remitent verificat: el servei de correu integrat no envia enllaços a
+   usuaris externs a l’equip del projecte.
+4. Habilita [Google](https://supabase.com/docs/guides/auth/social-sign-in/auth-google)
+   amb un client OAuth web de Google Cloud i permet usuaris externs (publicat,
+   no limitat a usuaris de prova). Registra el callback que mostra Supabase
+   (`https://<project-ref>.supabase.co/auth/v1/callback`) a Google. Introdueix
+   el secret OAuth i les credencials SMTP només al tauler de Supabase.
+5. A GitHub, ves a **Settings → Secrets and variables → Actions → Variables**
+   i crea `EMMA_SUPABASE_URL` amb la Project URL i
+   `EMMA_SUPABASE_PUBLISHABLE_KEY` amb la clau `sb_publishable_…`. Aquests
+   valors són públics i s’incorporen en compilar. Per a una prova local,
+   configura `NEXT_PUBLIC_EMMA_SUPABASE_URL` i
+   `NEXT_PUBLIC_EMMA_SUPABASE_PUBLISHABLE_KEY`. No hi posis claus secretes ni
+   de `service_role`.
+6. Abans d’actualitzar producció, comprova un accés amb un correu extern i un
+   amb Google. Amb dues sessions de prova, verifica que l’una no pot llegir
+   ni canviar els projectes i GTFS de l’altra.
+   El workflow de Pages atura la publicació si falta cap variable de Supabase.
+
+### Administració i baixa del compte
+
+- L’administrador d’ATM ha d’entrar una primera vegada amb Google. Després,
+  aplica `supabase/provision-emma-admin.sql` al projecte dedicat, substituint
+  l’adreça de mostra pel correu verificat de l’administrador. La concessió es
+  vincula a l’ID del compte amb la identitat de Google comprovada.
+- El menú **Administració** només apareix si la base de dades reconeix
+  l’administrador. El panell permet cercar usuaris i consultar els projectes
+  desats en mode de lectura. No crea sessions dels usuaris, no permet editar
+  com ells i registra les consultes d’espais i de projectes.
+- Desplega `emma-account-remove` amb la verificació JWT activa. La funció
+  demana una sessió recent, protegeix el compte administrador i elimina
+  primer els fitxers del compte, abans d’eliminar-ne el compte i les dades
+  relacionades. Les claus privilegiades només es llegeixen al servidor.
+
+El ZIP es desa en fragments privats per admetre fitxers de fins a 128 MiB a
+Emma; l’espai total del projecte continua subjecte als límits de Supabase.
+
+### Enviament del formulari d’ajuda
+
+Quan s’activi el correu real, desplega la funció `emma-support` al mateix
+projecte Supabase d’Emma, amb la verificació JWT del gateway activada.
+Configura els secrets `EMMA_SUPPORT_TO` (bústia interna de suport),
+`EMMA_SUPPORT_FROM` (remitent del domini verificat),
+`EMMA_SUPPORT_ORIGIN` (origen exacte del web, sense barra final) i
+`RESEND_API_KEY` ([Resend](https://resend.com/docs/api-reference/emails/send-email)).
+El navegador no rep la bústia de destinació ni la clau. La funció només envia
+per a comptes amb correu verificat, usa aquest correu com a adreça de resposta
+i deduplica els enviaments per compte en finestres de cinc minuts.

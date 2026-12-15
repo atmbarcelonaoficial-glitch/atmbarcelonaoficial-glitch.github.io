@@ -1,7 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as XLSX from "xlsx";
+import { EmmaAuth, type EmmaAccount } from "./lib/emma-auth";
+import { endDemoSession, readDemoProject, storeDemoProject, type DemoAccount } from "./lib/emma-demo";
+import { EmmaIcon, EmmaLibrary, EmmaProfile, type FolderScope } from "./lib/emma-workspace";
+import { EmmaAbout, EmmaAccountRemoval, EmmaCloudProfile, EmmaSupport } from "./lib/emma-pages";
+import { checkEmmaAdmin, EmmaAdmin } from "./lib/emma-admin";
+import {
+  downloadOriginal, readCloudProject, sourcePartSizes, storeCloudProject, uploadOriginal,
+  type CloudProject, type CloudProjectSummary, type SourceDraft, type SourceInfo,
+} from "./lib/emma-cloud";
 import {
   directionsFor,
   discoverGtfsFeeds,
@@ -380,7 +389,26 @@ function frequencyBands(times: string[]) {
   });
 }
 
+function snapshotJson(value: object) {
+  return JSON.stringify(value, (_key, item: unknown) =>
+    item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : item);
+}
+
 export default function Home() {
+  return <EmmaAuth>{(account, onDemoAccount) => <Editor key={account?.id || "local"} account={account} onDemoAccount={onDemoAccount} />}</EmmaAuth>;
+}
+
+type EmmaScreen = "editor" | "library" | "profile" | "support" | "about" | "admin";
+
+function Editor({ account, onDemoAccount }: { account: EmmaAccount | null; onDemoAccount: (account: DemoAccount | null) => void }) {
+  const demo = account && "demo" in account ? account : null;
+  const [screen, setScreen] = useState<EmmaScreen>(account ? "library" : "editor");
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [deleteAccountOpen, setDeleteAccountOpen] = useState(false);
+  const [folderScope, setFolderScope] = useState<FolderScope>(null);
+  const draftFolderRef = useRef<string | null>(null);
   const [stops, setStops] = useState<Stop[]>([]);
   const [layout, setLayout] = useState<Layout>("map-table");
   const [routeShape, setRouteShape] = useState<RouteShape>("auto");
@@ -415,6 +443,7 @@ export default function Home() {
   const leftLogoRef = useRef<HTMLInputElement>(null);
   const rightLogoRef = useRef<HTMLInputElement>(null);
   const [feedOptions, setFeedOptions] = useState<GtfsFeedOption[]>([]);
+  const [feedIndex, setFeedIndex] = useState(-1);
   const [dataset, setDataset] = useState<GtfsDataset | null>(null);
   const [selectedRoute, setSelectedRoute] = useState("");
   const [routeQuery, setRouteQuery] = useState("");
@@ -434,6 +463,17 @@ export default function Home() {
   const [allPeriodImports, setAllPeriodImports] = useState<LineImport[]>([]);
   const [newProjectDialog, setNewProjectDialog] = useState(false);
   const [savedSnapshot, setSavedSnapshot] = useState("");
+  const [sourceId, setSourceId] = useState("");
+  const sourceDraftRef = useRef<SourceDraft | null>(null);
+  const originalRef = useRef<File | null>(null);
+  const storedSourceRef = useRef<SourceInfo | null>(null);
+  const cloudIdRef = useRef("");
+  const savedProjectRef = useRef<CloudProject | null>(null);
+  const savingRef = useRef(false);
+  const [cloudSaving, setCloudSaving] = useState(false);
+  const [cloudError, setCloudError] = useState("");
+  const [switching, setSwitching] = useState(false);
+  const [projectListError, setProjectListError] = useState("");
   const [editingTimes, setEditingTimes] = useState<number | null>(null);
   const [timesDraft, setTimesDraft] = useState("");
   const [draggedStop, setDraggedStop] = useState<number | null>(null);
@@ -444,13 +484,69 @@ export default function Home() {
   const dragTargetRef = useRef<number | null>(null);
 
   const projectData = useMemo(() => ({
-    stops, layout, routeShape, scheduleMode, kind, night, gradient, current, lineCode, lineTitle,
+    version: 1, stops, layout, routeShape, scheduleMode, kind, night, gradient, current, lineCode, lineTitle,
     lineColor, badgeInk, origin, destination, period, periodMode, operator, validity, generatedOn,
-    contact, infoUrl, accessible, generalView, leftLogo, rightLogo,
-  }), [stops, layout, routeShape, scheduleMode, kind, night, gradient, current, lineCode, lineTitle, lineColor, badgeInk, origin, destination, period, periodMode, operator, validity, generatedOn, contact, infoUrl, accessible, generalView, leftLogo, rightLogo]);
-  const projectSnapshot = useMemo(() => JSON.stringify(projectData), [projectData]);
-  const hasProjectData = stops.length > 0 || Boolean(lineCode.trim() || origin.trim() || destination.trim() || operator.trim());
+    contact, infoUrl, accessible, generalView, leftLogo, rightLogo, sourceId, feedIndex, selectedRoute,
+    selectedDirection, selectedService, importWarnings, importNotes, importTripStarts, importedTrips,
+    detectedCircular, gtfsUsesFrequencies, allPeriodImports, zoom, activeTab,
+  }), [stops, layout, routeShape, scheduleMode, kind, night, gradient, current, lineCode, lineTitle, lineColor, badgeInk, origin, destination, period, periodMode, operator, validity, generatedOn, contact, infoUrl, accessible, generalView, leftLogo, rightLogo, sourceId, feedIndex, selectedRoute, selectedDirection, selectedService, importWarnings, importNotes, importTripStarts, importedTrips, detectedCircular, gtfsUsesFrequencies, allPeriodImports, zoom, activeTab]);
+  const projectSnapshot = useMemo(() => snapshotJson(projectData), [projectData]);
+  const hasProjectData = stops.length > 0 || Boolean(sourceId || lineCode.trim() || lineTitle.trim() || origin.trim() || destination.trim() || operator.trim());
   const isDirty = hasProjectData && projectSnapshot !== savedSnapshot;
+
+  const saveProject = useCallback(async () => {
+    if (!isDirty) return true;
+    if (savingRef.current) return false;
+    try {
+      if (!account) {
+        localStorage.setItem("emma-project", projectSnapshot);
+      } else {
+        savingRef.current = true;
+        setCloudSaving(true);
+        setCloudError("");
+        const id = cloudIdRef.current ||= crypto.randomUUID();
+        const draft = sourceDraftRef.current;
+        if ("demo" in account) {
+          const source = draft ? { id: draft.id, name: draft.name, bytes: draft.bytes } : storedSourceRef.current;
+          savedProjectRef.current = await storeDemoProject(account, id, savedProjectRef.current,
+            [lineCode, lineTitle].filter(Boolean).join(" · ") || source?.name || "Horari sense títol",
+            projectData, source, originalRef.current, draftFolderRef.current);
+          storedSourceRef.current = source;
+          sourceDraftRef.current = null;
+        } else {
+          if (draft && storedSourceRef.current?.id !== draft.id) {
+            storedSourceRef.current = await uploadOriginal(account, id, draft);
+            sourceDraftRef.current = null;
+          }
+          savedProjectRef.current = await storeCloudProject(account, id, savedProjectRef.current,
+            [lineCode, lineTitle].filter(Boolean).join(" · ") || storedSourceRef.current?.name || "Horari sense títol",
+            projectData, storedSourceRef.current, draftFolderRef.current);
+        }
+      }
+      setSavedSnapshot(projectSnapshot);
+      return true;
+    } catch (error) {
+      setCloudError(account && error instanceof Error ? error.message : "No s’ha pogut desar el projecte. Redueix el pes dels logos i torna-ho a provar.");
+      return false;
+    } finally {
+      savingRef.current = false;
+      setCloudSaving(false);
+    }
+  }, [account, isDirty, lineCode, lineTitle, projectData, projectSnapshot]);
+
+  useEffect(() => {
+    if (!account || screen !== "editor" || !isDirty || switching || gtfsStatus === "reading" || newProjectDialog || deleteAccountOpen || cloudError) return;
+    const timer = window.setTimeout(() => { void saveProject(); }, 1400);
+    return () => window.clearTimeout(timer);
+  }, [account, screen, isDirty, savedSnapshot, switching, gtfsStatus, newProjectDialog, deleteAccountOpen, cloudError, saveProject]);
+
+  useEffect(() => {
+    if (!account || !("client" in account)) return;
+    let active = true;
+    checkEmmaAdmin(account).then((allowed) => { if (active) setIsAdmin(allowed); },
+      () => { if (active) setIsAdmin(false); });
+    return () => { active = false; };
+  }, [account]);
 
   useEffect(() => {
     const syncDraft = window.setTimeout(() => setHexDraft(lineColor.toUpperCase()), 0);
@@ -648,7 +744,7 @@ export default function Home() {
     }, 20);
   };
 
-  const chooseDataset = (option: GtfsFeedOption) => {
+  const chooseDataset = (option: GtfsFeedOption, index: number) => {
     setGtfsStatus("reading");
     setGtfsMessage("Llegint línies, calendaris i parades…");
     window.setTimeout(() => {
@@ -659,6 +755,7 @@ export default function Home() {
         const direction = directionsFor(parsed, firstRoute.id)[0]?.id || "";
         const service = servicesFor(parsed, firstRoute.id, direction)[0]?.id || "";
         setDataset(parsed);
+        setFeedIndex(index);
         setSelectedRoute(firstRoute.id);
         setRouteQuery(routeSearchLabel(firstRoute));
         setSelectedDirection(direction);
@@ -672,15 +769,33 @@ export default function Home() {
   };
 
   const handleGtfs = async (file?: File) => {
-    if (!file) return;
+    if (!file || switching || savingRef.current || gtfsStatus === "reading") return;
+    const previousStatus = gtfsStatus;
+    const previousMessage = gtfsMessage;
+    setSwitching(Boolean(account));
+    setCloudError("");
     setGtfsStatus("reading");
     setGtfsMessage("Validant el paquet GTFS…");
-    setDataset(null);
-    setFeedOptions([]);
     try {
+      if (account) sourcePartSizes(file.size);
       const options = discoverGtfsFeeds(await file.arrayBuffer(), file.name);
+      if (account) {
+        if (!(await saveProject())) {
+          setGtfsStatus(previousStatus);
+          setGtfsMessage(previousMessage);
+          return;
+        }
+        resetProject();
+        const id = crypto.randomUUID();
+        sourceDraftRef.current = { id, name: file.name, bytes: file.size, file };
+        originalRef.current = file;
+        setSourceId(id);
+      } else {
+        setDataset(null);
+        setFeedIndex(-1);
+      }
       setFeedOptions(options);
-      if (options.length === 1) chooseDataset(options[0]);
+      if (options.length === 1) chooseDataset(options[0], 0);
       else {
         setGtfsStatus("idle");
         setGtfsMessage(`Hem trobat ${options.length} feeds. Tria quin vols importar.`);
@@ -689,6 +804,7 @@ export default function Home() {
       setGtfsStatus("error");
       setGtfsMessage(error instanceof Error ? error.message : "El fitxer no és un GTFS vàlid.");
     } finally {
+      setSwitching(false);
       if (fileRef.current) fileRef.current.value = "";
     }
   };
@@ -841,16 +957,6 @@ export default function Home() {
     }
   };
 
-  const saveProject = () => {
-    if (!hasProjectData) return;
-    try {
-      localStorage.setItem("emma-project", projectSnapshot);
-      setSavedSnapshot(projectSnapshot);
-    } catch {
-      alert("No s’ha pogut desar el projecte. Redueix el pes dels logos i torna-ho a provar.");
-    }
-  };
-
   const closePdfPreview = () => {
     setPdfPreview((previous) => {
       if (previous) URL.revokeObjectURL(previous.url);
@@ -859,6 +965,15 @@ export default function Home() {
   };
 
   const resetProject = () => {
+    closePdfPreview();
+    cloudIdRef.current = "";
+    savedProjectRef.current = null;
+    sourceDraftRef.current = null;
+    originalRef.current = null;
+    storedSourceRef.current = null;
+    setSourceId("");
+    setCloudError("");
+    setFeedIndex(-1);
     setStops([]);
     setLayout("map-table");
     setRouteShape("auto");
@@ -871,6 +986,7 @@ export default function Home() {
     setLineCode("");
     setLineTitle("");
     setLineColor("#93D500");
+    setCustomColorOpen(false);
     setBadgeInk("white");
     setOrigin("");
     setDestination("");
@@ -914,26 +1030,193 @@ export default function Home() {
     else resetProject();
   };
 
+  const busyEditor = cloudSaving || switching || gtfsStatus === "reading" || Boolean(pdfProgress);
+
+  const navigateAccount = async (target: Exclude<EmmaScreen, "editor">) => {
+    if (!account || busyEditor || savingRef.current || target === screen) return;
+    setProjectListError("");
+    setSwitching(true);
+    try {
+      if (!(await saveProject())) return;
+      closePdfPreview();
+      setScreen(target);
+    } finally { setSwitching(false); }
+  };
+
+  const createAccountProject = () => {
+    if (!account || busyEditor) return;
+    resetProject();
+    draftFolderRef.current = folderScope;
+    setScreen("editor");
+  };
+
+  const showProjects = async () => {
+    if (!account || busyEditor || savingRef.current) return;
+    setFolderScope(null);
+    await navigateAccount("library");
+  };
+
+  const openProject = async (target: CloudProjectSummary) => {
+    if (!account || busyEditor || savingRef.current) return;
+    setSwitching(true);
+    setProjectListError("");
+    try {
+      if (!(await saveProject())) throw new Error("No s’han pogut desar els canvis actuals.");
+      const saved = "demo" in account ? await readDemoProject(account, target.id) : await readCloudProject(account, target.id);
+      const value = saved.snapshot as Partial<typeof projectData> | null;
+      if (!value || value.version !== 1 || !Array.isArray(value.stops)
+        || Object.keys(projectData).some((key) => key !== "zoom" && key !== "activeTab" && !(key in value))) {
+        throw new Error("El projecte no té un format compatible amb aquesta versió d’Emma.");
+      }
+      const data = value as typeof projectData;
+      let file: File | null = null;
+      if (saved.source) {
+        if ("client" in account) file = await downloadOriginal(account, saved.id, saved.source);
+        else if ("original" in saved && saved.original instanceof Blob && saved.original.size === saved.source.bytes) file = new File([saved.original], saved.source.name, { type: "application/zip" });
+        else throw new Error("No s’ha pogut recuperar el GTFS original.");
+      }
+      const options = file ? discoverGtfsFeeds(await file.arrayBuffer(), file.name) : [];
+      const feed = options[data.feedIndex];
+      const parsed = feed ? parseGtfsFeed(feed) : null;
+      const savedZoom = typeof data.zoom === "number" && data.zoom >= 40 && data.zoom <= 148 ? data.zoom : 78;
+      const savedTab = data.activeTab === "design" ? "design" : "data";
+
+      resetProject();
+      cloudIdRef.current = saved.id;
+      if ("folderId" in saved) draftFolderRef.current = typeof saved.folderId === "string" ? saved.folderId : null;
+      savedProjectRef.current = saved;
+      originalRef.current = file;
+      storedSourceRef.current = saved.source;
+      setSourceId(data.sourceId);
+      setFeedIndex(data.feedIndex);
+      setFeedOptions(options);
+      setDataset(parsed);
+      setStops(data.stops);
+      setLayout(data.layout);
+      setRouteShape(data.routeShape);
+      setDetectedCircular(data.detectedCircular);
+      setScheduleMode(data.scheduleMode);
+      setKind(data.kind);
+      setNight(data.night);
+      setGradient(data.gradient);
+      setCurrent(data.current);
+      setLineCode(data.lineCode);
+      setLineTitle(data.lineTitle);
+      setLineColor(data.lineColor);
+      setBadgeInk(data.badgeInk);
+      setOrigin(data.origin);
+      setDestination(data.destination);
+      setOperator(data.operator);
+      setPeriod(data.period);
+      setPeriodMode(data.periodMode);
+      setValidity(data.validity);
+      setGeneratedOn(data.generatedOn);
+      setContact(data.contact);
+      setInfoUrl(data.infoUrl);
+      setAccessible(data.accessible);
+      setGeneralView(data.generalView);
+      setLeftLogo(data.leftLogo);
+      setRightLogo(data.rightLogo);
+      setSelectedRoute(data.selectedRoute);
+      const route = parsed?.routes.find(({ id }) => id === data.selectedRoute);
+      setRouteQuery(route ? routeSearchLabel(route) : "");
+      setSelectedDirection(data.selectedDirection);
+      setSelectedService(data.selectedService);
+      setImportWarnings(data.importWarnings);
+      setImportNotes(data.importNotes);
+      setImportTripStarts(data.importTripStarts);
+      setImportedTrips(data.importedTrips);
+      setGtfsUsesFrequencies(data.gtfsUsesFrequencies);
+      setAllPeriodImports(data.allPeriodImports);
+      setZoom(savedZoom);
+      setActiveTab(savedTab);
+      setGtfsStatus(parsed ? "ready" : "idle");
+      setSavedSnapshot(snapshotJson({ ...data, zoom: savedZoom, activeTab: savedTab }));
+      setScreen("editor");
+    } catch (error) {
+      setProjectListError(error instanceof Error ? error.message : "No s’ha pogut obrir el projecte.");
+    } finally {
+      setSwitching(false);
+    }
+  };
+
+  const signOut = async () => {
+    if (!account || busyEditor || savingRef.current) return;
+    setSwitching(true);
+    try {
+      if (!(await saveProject())) return;
+      closePdfPreview();
+      if ("demo" in account) {
+        endDemoSession();
+        onDemoAccount(null);
+      } else {
+        const { error } = await account.client.auth.signOut({ scope: "local" });
+        if (error) throw error;
+      }
+    } catch {
+      setCloudError("No s’ha pogut tancar la sessió. Torna-ho a provar.");
+    } finally {
+      setSwitching(false);
+    }
+  };
+
+  const downloadGtfs = () => {
+    const file = originalRef.current;
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = file.name;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const siteHeader = <SiteHeader account={account} screen={screen} onProjects={showProjects} onSignOut={signOut}
+    onProfile={() => navigateAccount("profile")} onSupport={() => navigateAccount("support")} onAbout={() => navigateAccount("about")}
+    onAdmin={isAdmin ? () => navigateAccount("admin") : undefined}
+    onDelete={() => setDeleteAccountOpen(true)} busy={busyEditor || newProjectDialog || deleteAccountOpen} />;
+  const accountRemoval = deleteAccountOpen && account && <EmmaAccountRemoval account={account}
+    onClose={() => setDeleteAccountOpen(false)} onRemoved={() => onDemoAccount(null)}
+    onSupport={() => { setDeleteAccountOpen(false); void navigateAccount("support"); }} />;
+
+  if (account && screen !== "editor") return <main className="emma-personal-shell">
+    {siteHeader}
+    {cloudError && <p className="emma-cloud-banner" role="alert">{cloudError}</p>}
+    <div inert={deleteAccountOpen}>
+      {screen === "support" ? <EmmaSupport account={account} />
+        : screen === "about" ? <EmmaAbout />
+        : screen === "admin" ? "client" in account && isAdmin
+          ? <EmmaAdmin account={account} renderProject={(snapshot) => <AdminTimetable snapshot={snapshot} />} />
+          : <p className="emma-info-page" role="alert">No tens accés al panell d’administració.</p>
+        : screen === "profile" ? "client" in account ? <EmmaCloudProfile account={account} /> : <EmmaProfile account={account} onAccount={onDemoAccount} />
+        : <EmmaLibrary account={account} scope={folderScope} onScope={setFolderScope} onNew={createAccountProject}
+        onOpen={openProject} onDelete={(id) => { if (id === cloudIdRef.current) resetProject(); }}
+        busy={switching} error={projectListError} />}
+    </div>
+    {accountRemoval}
+  </main>;
+
   return (
     <main className="app-shell">
-      <SiteHeader />
+      {siteHeader}
       <input ref={fileRef} type="file" accept=".zip,application/zip" hidden onChange={(event) => handleGtfs(event.target.files?.[0])} />
       <input ref={leftLogoRef} type="file" accept="image/svg+xml,image/png,image/jpeg,image/webp" hidden onChange={(event) => { handleLogo("left", event.target.files?.[0]); event.currentTarget.value = ""; }} />
       <input ref={rightLogoRef} type="file" accept="image/svg+xml,image/png,image/jpeg,image/webp" hidden onChange={(event) => { handleLogo("right", event.target.files?.[0]); event.currentTarget.value = ""; }} />
-      <header className="topbar editor-subheader">
+      <header className="topbar editor-subheader" inert={newProjectDialog || deleteAccountOpen}>
         <div className="brand">
           <nav className="workspace-path" aria-label="Document actual"><span>Eina d’horaris</span><i>/</i><b>{lineCode || "Nou projecte"}</b></nav>
         </div>
         <div className="top-actions">
-          <button className="new-project-action" onClick={requestNewProject}><span>＋</span> Nou projecte</button>
-          <span className={`saved ${isDirty ? "dirty" : ""}`}><i /> {hasProjectData ? (isDirty ? "Canvis sense desar" : "Desat en local") : "Projecte buit"}</span>
-          <button className="ghost" onClick={saveProject} disabled={!hasProjectData}>Desa</button>
+          <button className="new-project-action" onClick={requestNewProject} disabled={busyEditor}><span>＋</span> Nou projecte</button>
+          <span className={`saved ${isDirty ? "dirty" : ""}`} role="status"><i /> {cloudSaving ? "Desant…" : hasProjectData ? (isDirty ? "Canvis sense desar" : account && !demo ? "Desat al teu compte" : "Desat en local") : "Projecte buit"}</span>
+          <button className="ghost" onClick={saveProject} disabled={!isDirty || busyEditor}>Desa</button>
           <button className="ghost" onClick={() => exportPdf(false, true)} disabled={!stops.length || Boolean(pdfProgress)}>{pdfProgress || "Previsualitza PDF"}</button>
           <button className="primary" onClick={() => exportPdf(true, false)} disabled={!stops.length || Boolean(pdfProgress)}>Genera {versionCount} {versionCount === 1 ? "versió" : "versions"} <span>↓</span></button>
         </div>
       </header>
 
-      <section className="workspace">
+      {cloudError && <p className="emma-cloud-banner" role="alert">{cloudError}</p>}
+      <section className="workspace" inert={switching || newProjectDialog || deleteAccountOpen}>
         <aside className="sidebar">
           <div className="project-line"><span>Projecte</span><button>{lineCode ? `Emma · línia ${lineCode}` : "Nou projecte"}</button></div>
           <div className="tabs">
@@ -1004,9 +1287,14 @@ export default function Home() {
             </section>
           </div> : <div className="panel-scroll data-panel">
             <div className="gtfs-intro"><span>01 · FONT DE DADES</span><h3>Importa el GTFS</h3><p>Emma detecta línies, sentits, períodes, recorreguts circulars i densitat d’horaris.</p></div>
-            <button className={`upload gtfs-upload ${gtfsStatus === "reading" ? "is-reading" : ""}`} onClick={() => fileRef.current?.click()} disabled={gtfsStatus === "reading"}><span>{gtfsStatus === "reading" ? "…" : "↑"}</span><b>{gtfsStatus === "reading" ? "Analitzant el GTFS" : "Puja un fitxer GTFS.zip"}</b><small>El processament es fa localment al navegador</small></button>
+            <button className={`upload gtfs-upload ${gtfsStatus === "reading" ? "is-reading" : ""}`} onClick={() => fileRef.current?.click()} disabled={busyEditor}><span>{gtfsStatus === "reading" ? "…" : "↑"}</span><b>{gtfsStatus === "reading" ? "Analitzant el GTFS" : "Puja un fitxer GTFS.zip"}</b><small>{demo ? "L’original i les edicions es desen en aquest navegador" : account ? "El GTFS i els canvis es desen al teu compte" : "El processament es fa localment al navegador"}</small></button>
+            {demo && !sourceId && <button className="download-template" disabled={busyEditor} onClick={async () => {
+              const { sampleGtfs } = await import("./lib/emma-sample");
+              await handleGtfs(sampleGtfs());
+            }}>Carrega un GTFS de mostra</button>}
+            {account && sourceId && <button className="download-template" onClick={downloadGtfs}>↓ Descarrega el GTFS original</button>}
             {gtfsMessage && <div className={`import-message ${gtfsStatus}`}><i />{gtfsMessage}</div>}
-            {feedOptions.length > 1 && !dataset && <div className="feed-picker"><b>Feeds disponibles</b>{feedOptions.map((feed) => <button key={feed.name} onClick={() => chooseDataset(feed)}><span>▤</span><span><b>{feed.name.replace(/\.zip$/i, "")}</b><small>Obre i analitza aquest feed</small></span><i>→</i></button>)}</div>}
+            {feedOptions.length > 1 && !dataset && <div className="feed-picker"><b>Feeds disponibles</b>{feedOptions.map((feed, index) => <button key={`${index}:${feed.name}`} disabled={gtfsStatus === "reading"} onClick={() => chooseDataset(feed, index)}><span>▤</span><span><b>{feed.name.replace(/\.zip$/i, "")}</b><small>Obre i analitza aquest feed</small></span><i>→</i></button>)}</div>}
             {dataset && <>
               <div className="gtfs-summary"><div><strong>{dataset.diagnostics.routes}</strong><span>línies bus</span></div><div><strong>{dataset.diagnostics.stops.toLocaleString("ca")}</strong><span>parades</span></div><div><strong>{dataset.diagnostics.trips.toLocaleString("ca")}</strong><span>viatges</span></div></div>
               <section className="gtfs-selection"><span>02 · SELECCIÓ</span><label className="route-search"><b>Cerca ràpida</b><span className="route-search-field"><i aria-hidden="true">⌕</i><input type="search" list="gtfs-route-suggestions" value={routeQuery} placeholder="Codi, nom o destinació…" autoComplete="off" onChange={(event) => { const value = event.target.value; setRouteQuery(value); const normalized = normalizeRouteSearch(value); const exact = dataset.routes.find((route) => normalizeRouteSearch(routeSearchLabel(route)) === normalized || normalizeRouteSearch(route.shortName || route.id) === normalized); if (exact && exact.id !== selectedRoute) changeRoute(exact.id); }} onKeyDown={(event) => { if (event.key === "Enter" && routeSearchOptions[0]) { event.preventDefault(); changeRoute(routeSearchOptions[0].route.id); } }} /></span><small>Escriu part del codi, el nom o la destinació.</small><datalist id="gtfs-route-suggestions">{routeSearchOptions.map(({ route, label }) => <option value={label} key={route.id} />)}</datalist></label><label><b>Totes les línies</b><select value={selectedRoute} onChange={(event) => changeRoute(event.target.value)}>{dataset.routes.map((route) => <option value={route.id} key={route.id}>{routeSearchLabel(route)}</option>)}</select></label><label><b>Sentit o variant</b><select value={selectedDirection} onChange={(event) => changeDirection(event.target.value)}>{directionOptions.map(({ id, label }) => <option value={id} key={id}>{label}</option>)}</select></label><label><b>Període</b><select value={selectedService} onChange={(event) => changeService(event.target.value)}>{serviceOptions.map((service) => <option value={service.id} key={service.id}>{service.label} · {service.count}</option>)}</select></label></section>
@@ -1097,16 +1385,18 @@ export default function Home() {
           </div>
         </section>
       </section>
-      {newProjectDialog && <div className="modal-backdrop" role="presentation" onMouseDown={() => setNewProjectDialog(false)}>
+      {accountRemoval}
+      {newProjectDialog && <div className="modal-backdrop" role="presentation" onMouseDown={() => { if (!cloudSaving) setNewProjectDialog(false); }}>
         <section className="new-project-dialog" role="dialog" aria-modal="true" aria-labelledby="new-project-title" onMouseDown={(event) => event.stopPropagation()}>
           <div className="dialog-icon" aria-hidden="true">＋</div>
           <small>NOU PROJECTE</small>
           <h2 id="new-project-title">Vols desar els canvis?</h2>
           <p>El projecte actual té canvis sense desar. Si continues sense desar-los, es perdran.</p>
+          {cloudError && <p className="emma-cloud-error" role="alert">{cloudError}</p>}
           <div className="dialog-actions">
-            <button className="quiet" onClick={() => setNewProjectDialog(false)}>Cancel·la</button>
-            <button className="danger" onClick={resetProject}>Descarta i crea’n un de nou</button>
-            <button className="confirm" onClick={() => { saveProject(); resetProject(); }}>Desa i crea’n un de nou</button>
+            <button className="quiet" disabled={cloudSaving} onClick={() => setNewProjectDialog(false)}>Cancel·la</button>
+            <button className="danger" disabled={cloudSaving} onClick={resetProject}>Descarta i crea’n un de nou</button>
+            <button className="confirm" disabled={cloudSaving} onClick={async () => { if (await saveProject()) resetProject(); }}>{cloudSaving ? "Desant…" : "Desa i crea’n un de nou"}</button>
           </div>
         </section>
       </div>}
@@ -1131,6 +1421,59 @@ export default function Home() {
       {lastRemoved && <div className="undo-toast" role="status"><span><b>Parada eliminada</b>{lastRemoved.stop.name}</span><button onClick={undoRemoveStop}>Desfés</button><button className="dismiss" onClick={() => setLastRemoved(null)} aria-label="Tanca">×</button></div>}
     </main>
   );
+}
+
+function AdminTimetable({ snapshot }: { snapshot: unknown }) {
+  const [pageIndex, setPageIndex] = useState(0);
+  const data = snapshot && typeof snapshot === "object" ? snapshot as Record<string, unknown> : {};
+  const string = (value: unknown) => typeof value === "string" ? value.slice(0, 1000) : "";
+  const strings = (value: unknown) => Array.isArray(value) ? value.slice(0, 1000).map(string) : [];
+  const readStops = (value: unknown): Stop[] => Array.isArray(value)
+    ? value.slice(0, 700).flatMap((stop) => stop && typeof stop === "object" && typeof stop.name === "string"
+      ? [{ code: string(stop.code), name: string(stop.name), times: strings(stop.times), sourceKey: string(stop.sourceKey), sourceStopId: string(stop.sourceStopId) }]
+      : [])
+    : [];
+  if (data.version !== 1 || !Array.isArray(data.stops)) return <p>Aquest projecte no té una previsualització disponible.</p>;
+  const stops = readStops(data.stops);
+  const layout: Layout = data.layout === "table" ? "table" : "map-table";
+  const circular = data.routeShape === "circular" || (data.routeShape === "auto" && data.detectedCircular === true);
+  const frequency = data.scheduleMode === "frequency" || (data.scheduleMode === "auto" && data.gtfsUsesFrequencies === true);
+  const base = { label: string(data.period), stops, notes: strings(data.importNotes), tripStarts: strings(data.importTripStarts) };
+  const variants = data.periodMode === "all" && Array.isArray(data.allPeriodImports) && data.allPeriodImports.length
+    ? data.allPeriodImports.slice(0, 30).flatMap((item) => item && typeof item === "object"
+      ? [{ label: string(item.period), stops: readStops(item.stops), notes: strings(item.notes), tripStarts: strings(item.tripStarts) }]
+      : []) : [base];
+  const selectedStop = typeof data.current === "number" ? stops[data.current] : undefined;
+  const overview = data.generalView === true;
+  const displayed = overview ? [variants.find((variant) => variant.label === base.label) || variants[0] || base] : variants;
+  const pages = displayed.flatMap((variant) => {
+    if (!variant.stops.length) return [];
+    const occurrence = variant.stops.findIndex((stop) => sameStopOccurrence(stop, selectedStop));
+    const stopIndex = occurrence >= 0 ? occurrence : variant.stops.findIndex((stop) => samePhysicalStop(stop, selectedStop));
+    return (overview ? [singlePageOverview(variant.stops, layout, frequency, variant.tripStarts)]
+      : paginate(variant.stops, stopIndex, layout, frequency, variant.tripStarts))
+      .map((page) => ({ page, period: variant.label, notes: variant.notes, overview: overview || stopIndex < 0 }));
+  });
+  if (!pages.length) return <p>Aquest projecte encara no conté cap horari.</p>;
+  const selected = pages[Math.min(pageIndex, pages.length - 1)];
+  const logo = (value: unknown) => typeof value === "string" && /^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(value) ? value : "";
+  const lineColor = typeof data.lineColor === "string" && /^#[0-9a-f]{6}$/i.test(data.lineColor) ? data.lineColor : "#93D500";
+  return <section className="emma-admin-preview" aria-label="Horari desat en mode de consulta">
+    {pages.length > 1 && <div className="emma-form-actions">
+      <button type="button" className="emma-ui-plain" disabled={pageIndex === 0} onClick={() => setPageIndex(pageIndex - 1)}>Anterior</button>
+      <span>Pàgina {pageIndex + 1} de {pages.length}</span>
+      <button type="button" className="emma-ui-plain" disabled={pageIndex >= pages.length - 1} onClick={() => setPageIndex(pageIndex + 1)}>Següent</button>
+    </div>}
+    <div className={`paper-stack layout-${layout}`} style={{ "--preview-zoom": .72, "--preview-width": "576px", "--preview-height": "815px" } as React.CSSProperties}>
+      <TimetablePage page={selected.page} layout={layout} circular={circular} frequency={frequency}
+        currentStop={selected.page.selectedStop} overview={selected.overview} period={selected.period} notes={selected.notes}
+        lineCode={string(data.lineCode)} lineTitle={string(data.lineTitle)} lineColor={lineColor} badgeInk={data.badgeInk === "black" ? "black" : "white"}
+        origin={string(data.origin)} destination={string(data.destination)} operator={string(data.operator)} validity={string(data.validity)}
+        generatedOn={string(data.generatedOn)} night={data.night === true} gradient={data.gradient !== false}
+        infoUrl={string(data.infoUrl)} contact={string(data.contact)} accessible={data.accessible === true}
+        leftLogo={logo(data.leftLogo)} rightLogo={logo(data.rightLogo)} />
+    </div>
+  </section>;
 }
 
 function TimetablePage({ page, layout, circular, frequency, currentStop, overview, lineCode, lineTitle, lineColor, badgeInk, origin, destination, operator, validity, generatedOn, period, night, gradient, notes, infoUrl, contact, accessible, leftLogo, rightLogo, onLeftLogoClick, onRightLogoClick }: {
@@ -1158,8 +1501,8 @@ function TimetablePage({ page, layout, circular, frequency, currentStop, overvie
   accessible: boolean;
   leftLogo: string;
   rightLogo: string;
-  onLeftLogoClick: () => void;
-  onRightLogoClick: () => void;
+  onLeftLogoClick?: () => void;
+  onRightLogoClick?: () => void;
 }) {
   const trips = useMemo(() => {
     const max = Math.max(...page.stops.map((stop) => stop.times.length), 0);
@@ -1183,15 +1526,63 @@ function TimetablePage({ page, layout, circular, frequency, currentStop, overvie
           <div className="notes"><b>Informació important</b><p>{notes[0] || "Els horaris estan subjectes a les incidències i contratemps de la via pública. Consulta les alteracions del servei abans de viatjar."}</p></div>
         </div>
       </div>
-      <footer className="sheet-footer"><button type="button" className={`logo-slot ${leftLogo ? "has-logo" : "empty"}`} onClick={onLeftLogoClick} aria-label="Puja o canvia el logo esquerre">{leftLogo ? <img src={leftLogo} alt="Logo esquerre" /> : <span>＋ AFEGEIX LOGO</span>}</button><p><b>{infoUrl}</b><br/>Informació: {contact}{accessible ? " · ♿ Servei accessible" : ""}</p><button type="button" className={`logo-slot right ${rightLogo ? "has-logo" : "empty"}`} onClick={onRightLogoClick} aria-label="Puja o canvia el logo dret">{rightLogo ? <img src={rightLogo} alt="Logo dret" /> : <span>＋ AFEGEIX LOGO</span>}</button></footer>
+      <footer className="sheet-footer"><button type="button" className={`logo-slot ${leftLogo ? "has-logo" : "empty"}`} onClick={onLeftLogoClick} disabled={!onLeftLogoClick} aria-label={onLeftLogoClick ? "Puja o canvia el logo esquerre" : "Logo esquerre"}>{leftLogo ? <img src={leftLogo} alt="Logo esquerre" /> : onLeftLogoClick && <span>＋ AFEGEIX LOGO</span>}</button><p><b>{infoUrl}</b><br/>Informació: {contact}{accessible ? " · ♿ Servei accessible" : ""}</p><button type="button" className={`logo-slot right ${rightLogo ? "has-logo" : "empty"}`} onClick={onRightLogoClick} disabled={!onRightLogoClick} aria-label={onRightLogoClick ? "Puja o canvia el logo dret" : "Logo dret"}>{rightLogo ? <img src={rightLogo} alt="Logo dret" /> : onRightLogoClick && <span>＋ AFEGEIX LOGO</span>}</button></footer>
     </article>
   </div>;
 }
 
-function SiteHeader() {
+function SiteHeader({ account, onProjects, onSignOut, busy, onProfile, onSupport, onAbout, onDelete, onAdmin, screen }: {
+  account: EmmaAccount | null; onProjects: () => void; onSignOut: () => void; onDelete: () => void; busy: boolean;
+  onProfile: () => void; onSupport: () => void; onAbout: () => void; onAdmin?: () => void; screen: EmmaScreen;
+}) {
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const demo = account && "demo" in account ? account : null;
+
+  useEffect(() => {
+    if (!open) return;
+    function closeOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !menuRef.current?.contains(event.target)) setOpen(false);
+    }
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setOpen(false);
+      toggleRef.current?.focus();
+    }
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [open]);
+  const act = (action: () => void) => {
+    setOpen(false);
+    toggleRef.current?.focus();
+    action();
+  };
+
   return <header className="site-header">
     <div className="site-logo" aria-label="Emma, creador d’horaris"><i className="emma-pulse" aria-hidden="true" /><strong>Emma</strong><span>Creador d’horaris</span></div>
-    <button className="account-chip"><span>MG</span><b>Compte demo</b><i>⌄</i></button>
+    {account && <div className="emma-user-menu" ref={menuRef} onBlur={(event) => {
+      if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+    }}>
+      <button className="emma-user-toggle" ref={toggleRef} type="button" aria-label="Menú de perfil" title="Menú de perfil"
+        aria-expanded={open && !busy} aria-controls="emma-profile-menu" disabled={busy} onClick={() => setOpen(!open)}><EmmaIcon name="user" /></button>
+      <nav className="emma-user-popover" id="emma-profile-menu" aria-label="Menú de perfil" hidden={!open || busy}>
+        {demo && <span className="emma-user-demo">Demo local</span>}
+        <button type="button" onClick={() => act(onProfile)} aria-current={screen === "profile" ? "page" : undefined}><EmmaIcon name="user" /> El meu compte</button>
+        <button type="button" onClick={() => act(onProjects)} aria-current={screen === "library" ? "page" : undefined}><EmmaIcon name="folder" /> Els meus projectes</button>
+        <button type="button" onClick={() => act(onSupport)} aria-current={screen === "support" ? "page" : undefined}><EmmaIcon name="help" /> Atenció i ajuda</button>
+        <button type="button" onClick={() => act(onAbout)} aria-current={screen === "about" ? "page" : undefined}><EmmaIcon name="about" /> El projecte</button>
+        {onAdmin && <button type="button" onClick={() => act(onAdmin)} aria-current={screen === "admin" ? "page" : undefined}><EmmaIcon name="grid" /> Administració</button>}
+        <div className="emma-user-divider" />
+        <button type="button" onClick={() => act(onSignOut)}><EmmaIcon name="logout" /> Tanca la sessió</button>
+        <button type="button" className="emma-user-danger" onClick={() => act(onDelete)}><EmmaIcon name="trash" /> Elimina el compte</button>
+      </nav>
+    </div>}
   </header>;
 }
 
