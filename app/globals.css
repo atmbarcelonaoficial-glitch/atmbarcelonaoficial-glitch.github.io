@@ -320,8 +320,12 @@ body.pdf-exporting .sheet-footer .logo-slot.empty{border-color:transparent!impor
 .route-search>small{display:block;margin-top:5px;color:#78827e;font-size:7.5px;line-height:1.3}.route-search-field{height:36px;border:1px solid #d9dfdc;border-radius:7px;background:#fff;display:grid;grid-template-columns:28px minmax(0,1fr);align-items:center;overflow:hidden}.route-search-field:focus-within{border-color:#008c81;box-shadow:0 0 0 3px #008c8115}.route-search-field>i{color:#65716c;text-align:center;font-size:17px;font-style:normal;line-height:1}.route-search-field>input{width:100%;height:34px;padding:7px 9px 7px 0;border:0;background:transparent;color:#151b19;font-size:9px;outline:0}.route-search-field>input::-webkit-search-cancel-button{cursor:pointer}.route-search-field>input::placeholder{color:#8b9490}
 
 .emma-auth-shell{min-height:100dvh;padding:28px 16px;display:grid;place-items:center;background:#f2f6f3}
-.emma-auth-card{width:min(100%,440px);padding:clamp(22px,6vw,42px);border:1px solid #dfe7e2;border-radius:20px;background:#fff;box-shadow:0 12px 40px #1935280b}
-.emma-auth-brand{display:flex;align-items:center;gap:12px;margin-bottom:26px;font-size:26px;font-weight:800;letter-spacing:-.7px}
+.emma-auth-card{--emma-auth-pad:clamp(22px,7vw,40px);width:min(100%,440px);overflow:hidden;border:1px solid #dfe7e2;border-radius:20px;background:#fff;box-shadow:0 12px 40px #1935280b}
+.emma-auth-brand{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:84px;padding:14px var(--emma-auth-pad);border-bottom:1px solid #dce5df;font-size:clamp(28px,6vw,36px);line-height:1;font-weight:800;letter-spacing:-1.3px}
+.emma-auth-brand strong{font-weight:inherit}
+.emma-auth-orb{width:38px;height:38px;display:grid;place-items:center;flex:none;border:2px solid #d7eee6;border-radius:50%;background:#fbfefd}
+.emma-auth-orb .emma-pulse{width:12px;height:12px}
+.emma-auth-body{padding:23px var(--emma-auth-pad) 36px}
 .emma-auth-card h1{margin:0;font-size:29px;letter-spacing:-.85px}
 .emma-auth-card p{margin:10px 0 24px;color:#52605a;font-size:14px;line-height:1.55}
 .emma-auth-card label{display:block;margin:0 0 6px;font-size:13px;font-weight:700}
@@ -329,9 +333,14 @@ body.pdf-exporting .sheet-footer .logo-slot.empty{border-color:transparent!impor
 .emma-auth-card button{font-weight:700}
 .emma-auth-card button.emma-auth-submit{margin-top:12px;border-color:#006c61;background:#006c61;color:#fff}
 .emma-auth-card button.emma-auth-submit:hover:not(:disabled){background:#00594f}
-.emma-auth-card button.emma-google:hover:not(:disabled){background:#edf5ef}
-.emma-auth-divider{display:flex;align-items:center;gap:12px;margin:20px 0;color:#52605a;font-size:12px}
-.emma-auth-divider::before,.emma-auth-divider::after{content:"";height:1px;flex:1;background:#e2e8e4}
+.emma-auth-providers{display:grid;gap:8px}
+.emma-auth-card button.emma-auth-provider{display:flex;align-items:center;justify-content:center;gap:10px;line-height:1.35}
+.emma-auth-card .emma-auth-provider :is(img,svg){display:block;flex:none}
+.emma-auth-card .emma-auth-provider svg{color:#315d52}
+.emma-auth-card button.emma-auth-provider:hover:not(:disabled){border-color:#a6c4b8;background:#f9fbf9}
+.emma-auth-card button.emma-google{color:#1f1f1f}
+.emma-auth-email h2{margin:0 0 12px;font-size:17px;font-weight:700;line-height:1.25}
+.emma-auth-email p{margin:0 0 6px}
 .emma-auth-card .emma-auth-feedback{margin:12px 0 0}
 .emma-auth-card .emma-cloud-error,.new-project-dialog .emma-cloud-error{color:#8f2329}
 .emma-account-actions{justify-self:end;min-width:0;display:flex;align-items:center;gap:10px}

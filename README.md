@@ -105,8 +105,10 @@ i el formulari de contacte no estan activats en aquesta versió.
    s’activa l’accés per correu, mantén la confirmació i configura
    [un servidor SMTP propi](https://supabase.com/docs/guides/auth/auth-smtp) amb
    un remitent verificat: el servei de correu integrat no envia enllaços a
-   usuaris externs a l’equip del projecte. Aleshores es pot compilar amb
-   `NEXT_PUBLIC_EMMA_EMAIL_AUTH=1` per mostrar aquesta opció.
+   usuaris externs a l’equip del projecte. Un cop verificat l’enviament,
+   configura `EMMA_EMAIL_AUTH=1` a les variables de GitHub Actions i torna a
+   desplegar. Això activa l’alta amb verificació i l’accés amb contrasenya.
+   En local, el mateix interruptor de compilació és `NEXT_PUBLIC_EMMA_EMAIL_AUTH=1`.
 4. Habilita [Google](https://supabase.com/docs/guides/auth/social-sign-in/auth-google)
    amb un client OAuth web de Google Cloud i només els permisos bàsics
    d’identificació (`openid`, `email` i `profile`). Registra el callback que mostra Supabase
