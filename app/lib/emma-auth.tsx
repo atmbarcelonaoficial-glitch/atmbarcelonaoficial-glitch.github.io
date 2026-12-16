@@ -4,9 +4,11 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { cloudEmailAuthEnabled, cloudEnabled, getCloudClient, type CloudAccount } from "./emma-cloud";
 import { demoEnabled, enterDemoEmail, enterDemoGoogle, restoreDemoAccount, type DemoAccount } from "./emma-demo";
 import { submitEmmaEmail } from "./emma-email-auth";
+import { EmmaGoogleButton } from "./emma-google-button";
 
 export type EmmaAccount = CloudAccount | DemoAccount;
 const preview = demoEnabled && !cloudEnabled;
+const googleWebClientId = process.env.NEXT_PUBLIC_EMMA_GOOGLE_WEB_CLIENT_ID;
 function authReturnUrl() {
   return new URL(window.location.pathname, window.location.origin).href;
 }
@@ -163,10 +165,11 @@ function EmmaSignIn({ onDemoAccount }: { onDemoAccount?: (account: DemoAccount) 
 
   return <>
     {view === "options" ? <div className="emma-auth-providers">
-      <button className="emma-auth-provider emma-google" type="button" disabled={Boolean(busy)} onClick={signInWithGoogle}>
+      {!onDemoAccount && googleWebClientId && /^[a-z0-9-]+\.apps\.googleusercontent\.com$/.test(googleWebClientId)
+        ? <EmmaGoogleButton clientId={googleWebClientId} /> : <button className="emma-auth-provider emma-google" type="button" disabled={Boolean(busy)} onClick={signInWithGoogle}>
         <img src="/google-g.svg" height="20" width="20" alt="" />
         <span>{busy === "google" ? "Obrint Google…" : "Continua amb Google"}</span>{onDemoAccount && <small>Simulat</small>}
-      </button>
+      </button>}
       <button className="emma-auth-provider" type="button" disabled={Boolean(busy)}
         ref={(node) => { focusTarget.current = node; }} onClick={() => show("login")}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

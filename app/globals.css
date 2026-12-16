@@ -339,6 +339,7 @@ body.pdf-exporting .sheet-footer .logo-slot.empty{border-color:transparent!impor
 .emma-auth-card .emma-auth-provider svg{color:#315d52}
 .emma-auth-card button.emma-auth-provider:hover:not(:disabled){border-color:#a6c4b8;background:#f9fbf9}
 .emma-auth-card button.emma-google{color:#1f1f1f}
+.emma-google-native{min-height:40px}
 .emma-auth-email h2{margin:0 0 12px;font-size:17px;font-weight:700;line-height:1.25}
 .emma-auth-email p{margin:0 0 6px}
 .emma-auth-card .emma-auth-feedback{margin:12px 0 0}

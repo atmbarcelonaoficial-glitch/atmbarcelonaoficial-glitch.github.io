@@ -114,6 +114,11 @@ i el formulari de contacte no estan activats en aquesta versió.
    d’identificació (`openid`, `email` i `profile`). Registra el callback que mostra Supabase
    (`https://<project-ref>.supabase.co/auth/v1/callback`) a Google. Introdueix
    el secret OAuth i les credencials SMTP només al tauler de Supabase.
+   Per al botó oficial de Google Identity Services, afegeix l’origen del web a
+   **Authorized JavaScript origins** i el Client ID públic a la variable
+   `EMMA_GOOGLE_WEB_CLIENT_ID` de GitHub Actions. Usa el mateix client que a
+   Supabase. Aquest flux valida la credencial Google amb `signInWithIdToken`
+   i un nonce per intent; no fa l’intercanvi de codi amb el secret OAuth.
 5. A GitHub, ves a **Settings → Secrets and variables → Actions → Variables**
    i crea `EMMA_SUPABASE_URL` amb la Project URL i
    `EMMA_SUPABASE_PUBLISHABLE_KEY` amb la clau `sb_publishable_…`. Aquests
