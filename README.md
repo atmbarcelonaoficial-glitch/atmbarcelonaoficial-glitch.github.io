@@ -82,6 +82,17 @@ La publicació resultant estarà disponible a `https://<compte>.github.io`.
 
 ### Accés i projectes al núvol
 
+El pilot de GitHub Pages ofereix accés amb Google i projectes privats a
+Supabase. També es pot obrir l’editor sense compte, però aquest mode no desa
+res al núvol. L’[avís provisional](https://atmbarcelonaoficial-glitch.github.io/privacitat/) és públic. L’accés per correu
+i el formulari de contacte no estan activats en aquesta versió.
+
+> **Projecte de l’ATM existent:** l’esquema de les tres migracions de desembre
+> de 2026 es va aplicar al projecte `lkolvouvlbojwlcwfscy` des de l’editor SQL.
+> Abans de fer-hi el primer `db push`, verifica l’esquema i concilia l’historial
+> remot amb `supabase migration repair --status applied` per a les versions
+> `20261214090631`, `20261214111238` i `20261214111824`. No les tornis a executar.
+
 1. Crea un projecte Supabase dedicat, amb la Data API activa. Aplica la migració
    de `supabase/migrations/` amb la CLI de Supabase, verificant primer el
    projecte enllaçat. Crea la taula privada de projectes i el bucket privat
@@ -90,14 +101,15 @@ La publicació resultant estarà disponible a `https://<compte>.github.io`.
    **Redirect URLs** amb l’URL exacte de producció
    (`https://atmbarcelonaoficial-glitch.github.io/`). Afegeix l’URL local només
    al projecte de prova si el necessites.
-3. Habilita els registres i el proveïdor Email amb confirmació, sense sessions
-   anònimes. Configura
+3. Habilita els registres, sense sessions anònimes de Supabase. Si més endavant
+   s’activa l’accés per correu, mantén la confirmació i configura
    [un servidor SMTP propi](https://supabase.com/docs/guides/auth/auth-smtp) amb
    un remitent verificat: el servei de correu integrat no envia enllaços a
-   usuaris externs a l’equip del projecte.
+   usuaris externs a l’equip del projecte. Aleshores es pot compilar amb
+   `NEXT_PUBLIC_EMMA_EMAIL_AUTH=1` per mostrar aquesta opció.
 4. Habilita [Google](https://supabase.com/docs/guides/auth/social-sign-in/auth-google)
-   amb un client OAuth web de Google Cloud i permet usuaris externs (publicat,
-   no limitat a usuaris de prova). Registra el callback que mostra Supabase
+   amb un client OAuth web de Google Cloud i només els permisos bàsics
+   d’identificació (`openid`, `email` i `profile`). Registra el callback que mostra Supabase
    (`https://<project-ref>.supabase.co/auth/v1/callback`) a Google. Introdueix
    el secret OAuth i les credencials SMTP només al tauler de Supabase.
 5. A GitHub, ves a **Settings → Secrets and variables → Actions → Variables**
@@ -107,8 +119,8 @@ La publicació resultant estarà disponible a `https://<compte>.github.io`.
    configura `NEXT_PUBLIC_EMMA_SUPABASE_URL` i
    `NEXT_PUBLIC_EMMA_SUPABASE_PUBLISHABLE_KEY`. No hi posis claus secretes ni
    de `service_role`.
-6. Abans d’actualitzar producció, comprova un accés amb un correu extern i un
-   amb Google. Amb dues sessions de prova, verifica que l’una no pot llegir
+6. Comprova l’accés amb Google i, si s’ha activat el correu, també amb una
+   adreça externa. Amb dues sessions de prova, verifica que l’una no pot llegir
    ni canviar els projectes i GTFS de l’altra.
    El workflow de Pages atura la publicació si falta cap variable de Supabase.
 
@@ -132,12 +144,13 @@ Emma; l’espai total del projecte continua subjecte als límits de Supabase.
 
 ### Enviament del formulari d’ajuda
 
-Quan s’activi el correu real, desplega la funció `emma-support` al mateix
+Quan s’activi el correu real, verifica que la funció `emma-support` està desplegada al mateix
 projecte Supabase d’Emma, amb la verificació JWT del gateway activada.
 Configura els secrets `EMMA_SUPPORT_TO` (bústia interna de suport),
 `EMMA_SUPPORT_FROM` (remitent del domini verificat),
 `EMMA_SUPPORT_ORIGIN` (origen exacte del web, sense barra final) i
 `RESEND_API_KEY` ([Resend](https://resend.com/docs/api-reference/emails/send-email)).
+Només quan estigui configurat, compila amb `NEXT_PUBLIC_EMMA_SUPPORT_MAIL=1`.
 El navegador no rep la bústia de destinació ni la clau. La funció només envia
 per a comptes amb correu verificat, usa aquest correu com a adreça de resposta
 i deduplica els enviaments per compte en finestres de cinc minuts.

@@ -50,8 +50,36 @@ const titles: Record<Action["kind"], string> = {
   "rename-project": "Canvia el nom del projecte", "move-project": "Mou el projecte", "delete-project": "Elimina el projecte",
 };
 
-function normalized(value: string) {
+export function normalizeLibrarySearch(value: string) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+}
+
+export function EmmaFolderGrid<T extends WorkspaceFolder>({ folders, onOpen, renderActions }: {
+  folders: T[]; onOpen: (folder: T) => void; renderActions?: (folder: T) => ReactNode;
+}) {
+  return <ul className="emma-library-grid">{folders.map((item) => <li className="emma-folder-card" key={item.id}>
+    <button className="emma-folder-open" type="button" aria-label={`Obre la carpeta ${item.name}`} title={item.name} onClick={() => onOpen(item)}>
+      <EmmaIcon name="folder-solid" /><span>{item.name}</span>
+    </button>
+    {renderActions?.(item)}
+  </li>)}</ul>;
+}
+
+export function EmmaProjectGrid<T extends { id: string; title: string; updated_at: string }>({ projects, onOpen, subtitle, renderActions, disabled }: {
+  projects: T[]; onOpen: (project: T) => void; subtitle?: (project: T) => string; renderActions?: (project: T) => ReactNode; disabled?: boolean;
+}) {
+  return <ul className="emma-library-grid">{projects.map((item) => {
+    const detail = subtitle?.(item);
+    return <li className="emma-project-card-local" key={item.id}>
+      <button className="emma-project-open" type="button" aria-label={`Obre ${item.title}`} title={item.title} disabled={disabled} onClick={() => onOpen(item)}>
+        <span className="emma-file-mark"><EmmaIcon name="file" /></span>
+        <span><b>{item.title}</b>{detail && <small title={detail}>{detail}</small>}
+          <time dateTime={item.updated_at}>{new Date(item.updated_at).toLocaleDateString("ca-ES")}</time>
+        </span>
+      </button>
+      {renderActions?.(item)}
+    </li>;
+  })}</ul>;
 }
 
 function loadLibrary(account: EmmaAccount) {
@@ -79,10 +107,10 @@ export function EmmaLibrary({ account, scope, onScope, onNew, onOpen, onDelete, 
   }, [account]);
 
   const folder = data?.folders.find((item) => item.id === scope);
-  const search = normalized(query);
-  const folders = (data?.folders || []).filter((item) => normalized(item.name).includes(search));
+  const search = normalizeLibrarySearch(query);
+  const folders = (data?.folders || []).filter((item) => normalizeLibrarySearch(item.name).includes(search));
   const projects = (data?.projects || []).filter((item) => item.folderId === (folder?.id ?? null)
-    && normalized(`${item.title} ${item.source?.name ?? ""}`).includes(search));
+    && normalizeLibrarySearch(`${item.title} ${item.source?.name ?? ""}`).includes(search));
 
   function chooseScope(next: FolderScope) { onScope(next); setQuery(""); setMenu(""); }
 
@@ -149,8 +177,9 @@ export function EmmaLibrary({ account, scope, onScope, onNew, onOpen, onDelete, 
         <header className="emma-library-header">
           <div>
             <h1 id="emma-library-title">{folder?.name || "Els meus projectes"}</h1>
+            {!folder && <p>Crea un horari a partir d’un GTFS o continua un projecte desat.</p>}
           </div>
-          <button className="emma-ui-primary" onClick={onNew} disabled={!data || blocked}><EmmaIcon name="plus" /> Nou horari</button>
+          <button type="button" className="emma-ui-primary" onClick={onNew} disabled={!data || blocked}><EmmaIcon name="plus" /> Nou projecte</button>
         </header>
         <div className="emma-library-toolbar">
           <label className="emma-project-search"><EmmaIcon name="search" /><input aria-label={folder ? "Cerca en aquesta carpeta" : "Cerca carpetes i projectes"}
@@ -165,32 +194,20 @@ export function EmmaLibrary({ account, scope, onScope, onNew, onOpen, onDelete, 
               <EmmaIcon name="plus" /> Nova carpeta
             </button>}
           </div>
-          {folders.length > 0 ? <ul className="emma-library-grid">
-            {folders.map((item) => <li className="emma-folder-card" key={item.id}>
-              <button className="emma-folder-open" type="button" aria-label={`Obre la carpeta ${item.name}`} title={item.name} onClick={() => chooseScope(item.id)}>
-                <EmmaIcon name="folder-solid" /><span>{item.name}</span>
-              </button>
+          {folders.length > 0 ? <EmmaFolderGrid folders={folders} onOpen={(item) => chooseScope(item.id)} renderActions={(item) => <>
               <button className="emma-icon-button" type="button" aria-label={`Accions de la carpeta ${item.name}`} aria-expanded={menu === item.id}
                 onClick={(event) => { event.stopPropagation(); setMenu(menu === item.id ? "" : item.id); }}><EmmaIcon name="more" /></button>
               {menu === item.id && <div className="emma-action-popover">
                 <button onClick={() => show({ kind: "rename-folder", folder: item })}>Canvia el nom</button>
                 <button className="emma-danger-text" onClick={() => show({ kind: "delete-folder", folder: item })}>Elimina la carpeta</button>
               </div>}
-            </li>)}
-          </ul> : data.folders.length === 0 ? <div className="emma-library-grid">
+          </>} /> : data.folders.length === 0 ? <div className="emma-library-grid">
             <button className="emma-folder-create" type="button" onClick={() => show({ kind: "new-folder" })}><EmmaIcon name="plus" /> Crea una carpeta</button>
           </div> : <p className="emma-library-empty">Cap carpeta no coincideix amb la cerca.</p>}
         </section>}
         {data && <section className="emma-library-section" aria-labelledby="emma-projects-title">
           <div className="emma-library-section-head"><h2 id="emma-projects-title">Projectes</h2></div>
-          {projects.length > 0 ? <ul className="emma-library-grid">
-            {projects.map((item) => <li className="emma-project-card-local" key={item.id}>
-              <button className="emma-project-open" type="button" aria-label={`Obre ${item.title}`} title={item.title} onClick={() => onOpen(item)}>
-                <span className="emma-file-mark"><EmmaIcon name="file" /></span>
-                <span><b>{item.title}</b><small title={item.source?.name}>{item.source?.name || "Edició manual"}</small>
-                  <time dateTime={item.updated_at}>{new Date(item.updated_at).toLocaleDateString("ca-ES")}</time>
-                </span>
-              </button>
+          {projects.length > 0 ? <EmmaProjectGrid projects={projects} onOpen={onOpen} subtitle={(item) => item.source?.name || "Edició manual"} renderActions={(item) => <>
               <button className="emma-icon-button" aria-label={`Accions de ${item.title}`} aria-expanded={menu === item.id}
                 onClick={(event) => { event.stopPropagation(); setMenu(menu === item.id ? "" : item.id); }}><EmmaIcon name="more" /></button>
               {menu === item.id && <div className="emma-action-popover">
@@ -198,9 +215,9 @@ export function EmmaLibrary({ account, scope, onScope, onNew, onOpen, onDelete, 
                 <button onClick={() => show({ kind: "move-project", project: item })}>Mou a una carpeta</button>
                 <button className="emma-danger-text" onClick={() => show({ kind: "delete-project", project: item })}>Elimina el projecte</button>
               </div>}
-            </li>)}
-          </ul> : <p className="emma-library-empty">{search ? "Cap projecte no coincideix amb la cerca."
-            : folder ? "Aquesta carpeta és buida." : "Encara no hi ha projectes en aquesta vista."}</p>}
+          </>} /> : <p className="emma-library-empty">{search ? "Cap projecte no coincideix amb la cerca."
+            : folder ? "Encara no hi ha projectes en aquesta carpeta. Si en crees un aquí, es desarà a dins."
+              : "Aquí trobaràs els horaris desats fora de les carpetes."}</p>}
         </section>}
       </section>
     </div>
@@ -235,10 +252,10 @@ export function EmmaInfoHeading({ label, title, titleId, description, children }
   </header>;
 }
 
-export function EmmaProfileHeading({ name }: { name?: string }) {
+export function EmmaProfileHeading({ name, description = "Gestiona el teu perfil i la manera com accedeixes a l’Emma." }: { name?: string; description?: string }) {
   const displayName = name?.trim();
   return <EmmaInfoHeading label="EL MEU COMPTE" title={displayName ? `Hola, ${displayName}` : "Hola!"}
-    description="Gestiona el teu perfil i la manera com accedeixes a l’Emma.">
+    description={description}>
     {displayName && <span className="emma-profile-avatar" aria-hidden="true">{displayName.slice(0, 1).toUpperCase()}</span>}
   </EmmaInfoHeading>;
 }

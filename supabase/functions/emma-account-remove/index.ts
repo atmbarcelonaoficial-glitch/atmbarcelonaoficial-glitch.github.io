@@ -50,7 +50,9 @@ export function createEmmaRemovalHandler(settings: Settings, send: typeof fetch 
       const status = await closure.json();
       if (status !== "ready") return reply(status === "protected" ? 403 : 401, status === "protected" ? "protected" : "reauthenticate");
 
-      const serverHeaders = { apikey: settings.serverKey, authorization: `Bearer ${settings.serverKey}`, "content-type": "application/json" };
+      const serverHeaders: Record<string, string> = { apikey: settings.serverKey, "content-type": "application/json" };
+      // Only legacy service-role keys are JWTs. Modern secret keys go in apikey.
+      if (!settings.serverKey.startsWith("sb_secret_")) serverHeaders.authorization = `Bearer ${settings.serverKey}`;
       for (let batch = 0; batch < 10; batch++) {
         const files = await send(`${url}/rest/v1/rpc/emma_closure_paths`, {
           method: "POST", headers: serverHeaders, body: JSON.stringify({ target_user: user.id }), signal: AbortSignal.timeout(6000),

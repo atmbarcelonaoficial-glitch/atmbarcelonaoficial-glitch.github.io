@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { cloudEnabled, getCloudClient, type CloudAccount } from "./emma-cloud";
+import { cloudEmailAuthEnabled, cloudEnabled, getCloudClient, type CloudAccount } from "./emma-cloud";
 import { demoEnabled, enterDemoEmail, enterDemoGoogle, restoreDemoAccount, type DemoAccount } from "./emma-demo";
 
 export type EmmaAccount = CloudAccount | DemoAccount;
@@ -14,6 +14,7 @@ export function EmmaAuth({ children }: { children: (account: EmmaAccount | null,
   const [account, setAccount] = useState<EmmaAccount | null>(null);
   const [ready, setReady] = useState(false);
   const [configError, setConfigError] = useState("");
+  const [guest, setGuest] = useState(false);
 
   useEffect(() => {
     if (preview) {
@@ -54,15 +55,18 @@ export function EmmaAuth({ children }: { children: (account: EmmaAccount | null,
     }
   }, []);
 
-  if ((!cloudEnabled && !preview) || account) return children(account, setAccount);
+  if ((!cloudEnabled && !preview) || account || guest) return children(account, setAccount);
   return <main className="emma-auth-shell">
     <section className="emma-auth-card" aria-labelledby="emma-auth-title">
       <div className="emma-auth-brand"><i className="emma-pulse" aria-hidden="true" /> Emma</div>
       <h1 id="emma-auth-title">Entra a l’Emma</h1>
       <p>{preview ? "Prova el teu espai de treball i recupera els horaris desats en aquest navegador." : "Crea horaris i recupera els teus projectes i fitxers GTFS des de qualsevol dispositiu."}</p>
       {preview && <div className="emma-demo-notice"><b>Demo local</b> · No s’envien correus ni es connecta amb Google. Fes servir dades de prova.</div>}
+      {!preview && <div className="emma-demo-notice"><b>Versió pilot.</b> No hi pugis dades personals de tercers, informació confidencial ni documentació sensible.</div>}
       {!ready ? <p role="status">Comprovant la sessió…</p> : configError ? <p role="alert">{configError}</p>
         : preview ? <DemoSignIn onAccount={setAccount} /> : <EmmaSignIn />}
+      {!preview && <button className="emma-auth-switch" type="button" disabled={!ready} onClick={() => setGuest(true)}>Continua sense compte</button>}
+      <a className="emma-auth-privacy" href="/privacitat/" target="_blank" rel="noopener noreferrer">Privacitat i condicions d’ús</a>
     </section>
   </main>;
 }
@@ -116,7 +120,8 @@ function EmmaSignIn() {
     const hash = new URLSearchParams(url.hash.slice(1));
     if (url.searchParams.has("error") || hash.has("error") || url.searchParams.has("code")) {
       const notice = window.setTimeout(() => {
-        setErrorText("No s’ha pogut completar l’accés. Demana un enllaç nou o torna-ho a provar amb Google.");
+        setErrorText(cloudEmailAuthEnabled ? "No s’ha pogut completar l’accés. Demana un enllaç nou o torna-ho a provar amb Google."
+          : "No s’ha pogut completar l’accés amb Google. Torna-ho a provar.");
         history.replaceState(history.state, "", authReturnUrl());
       }, 0);
       return () => window.clearTimeout(notice);
@@ -125,6 +130,7 @@ function EmmaSignIn() {
 
   async function sendLink(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!cloudEmailAuthEnabled) return;
     setBusy("email");
     setErrorText("");
     setSent(false);
@@ -153,7 +159,7 @@ function EmmaSignIn() {
       });
       if (error) throw error;
     } catch {
-      setErrorText("No s’ha pogut iniciar l’accés amb Google. Torna-ho a provar o entra amb el correu.");
+      setErrorText("No s’ha pogut iniciar l’accés amb Google. Torna-ho a provar.");
       setBusy("");
     }
   }
@@ -162,7 +168,7 @@ function EmmaSignIn() {
     <button className="emma-google" type="button" disabled={Boolean(busy)} onClick={signInWithGoogle}>
       {busy === "google" ? "Obrint Google…" : "Continua amb Google"}
     </button>
-    <div className="emma-auth-divider">o amb el teu correu</div>
+    {cloudEmailAuthEnabled && <><div className="emma-auth-divider">o amb el teu correu</div>
     <form onSubmit={sendLink}>
       <label htmlFor="emma-auth-email">Correu electrònic</label>
       <input id="emma-auth-email" type="email" autoComplete="email" placeholder="tu@exemple.cat" required
@@ -176,7 +182,7 @@ function EmmaSignIn() {
     <button className="emma-auth-switch" type="button" disabled={Boolean(busy)} onClick={() => {
       setByPassword(!byPassword); setPassword(""); setSent(false); setErrorText("");
     }}>{byPassword ? "Entra amb un enllaç" : "Entra amb contrasenya"}</button>
-    {sent && <p className="emma-auth-feedback" role="status">Revisa la safata d’entrada i obre l’enllaç en aquest mateix navegador.</p>}
+    {sent && <p className="emma-auth-feedback" role="status">Revisa la safata d’entrada i obre l’enllaç en aquest mateix navegador.</p>}</>}
     {errorText && <p className="emma-auth-feedback emma-cloud-error" role="alert">{errorText}</p>}
   </>;
 }

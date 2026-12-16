@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-async function render() {
+async function render(path = "/") {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
   return worker.fetch(
-    new Request("http://localhost/", { headers: { accept: "text/html" } }),
+    new Request(`http://localhost${path}`, { headers: { accept: "text/html" } }),
     { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
     { waitUntil() {}, passThroughOnException() {} },
   );
@@ -20,12 +20,29 @@ test("server-renders the Emma GTFS product shell", async () => {
   const html = await response.text();
   assert.match(html, /<html lang="ca">/i);
   assert.match(html, /<title>Emma — Generador d’horaris de bus<\/title>/i);
+  if (process.env.NEXT_PUBLIC_EMMA_SUPABASE_URL && process.env.NEXT_PUBLIC_EMMA_SUPABASE_PUBLISHABLE_KEY) {
+    assert.match(html, /Entra a l’Emma/);
+    assert.match(html, /Continua sense compte/);
+    assert.match(html, /href="\/privacitat\/"/);
+    return;
+  }
   assert.match(html, /Creador d’horaris/i);
   assert.match(html, /Eina d’horaris/i);
   assert.match(html, /Comença amb un fitxer GTFS/i);
   assert.match(html, /Puja un GTFS\.zip/i);
   assert.match(html, /Nou projecte/i);
   assert.doesNotMatch(html, />Inici<|>Projectes<|>Contacte</i);
+});
+
+test("renders the provisional privacy notice without an account", async () => {
+  const response = await render("/privacitat/");
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /<title>Privacitat i condicions d’ús — Emma<\/title>/);
+  assert.match(html, /Avís provisional · Eina en fase de desenvolupament/);
+  assert.match(html, /dades personals de tercers/);
+  assert.match(html, /https:\/\/www\.atm\.cat\/politica-de-privacitat/);
+  assert.doesNotMatch(html, /Entra a l’Emma/);
 });
 
 test("keeps GTFS import, adaptive templates and pagination connected", async () => {
@@ -143,7 +160,7 @@ test("keeps GTFS import, adaptive templates and pagination connected", async () 
   assert.match(css, /@page\{size:A4 portrait;margin:0\}/);
   assert.match(css, /width:210mm!important/);
   assert.match(css, /height:297mm!important/);
-  assert.match(css, /\.site-header,.topbar,.sidebar,.canvas-toolbar,.modal-backdrop,.undo-toast\{display:none!important\}/);
+  assert.match(css, /\.site-header,.topbar,.sidebar,.canvas-toolbar,.modal-backdrop,.undo-toast,\.emma-support-indicator\{display:none!important\}/);
   assert.match(css, /paper-stack>\.paper-wrap:before/);
   assert.match(css, /\.stop-drag-handle/);
   assert.match(css, /\.remove-stop-dialog/);

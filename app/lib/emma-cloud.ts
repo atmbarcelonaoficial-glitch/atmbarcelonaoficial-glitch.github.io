@@ -3,6 +3,8 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 const supabaseUrl = process.env.NEXT_PUBLIC_EMMA_SUPABASE_URL;
 const publishableKey = process.env.NEXT_PUBLIC_EMMA_SUPABASE_PUBLISHABLE_KEY;
 export const cloudEnabled = Boolean(supabaseUrl || publishableKey);
+export const cloudEmailAuthEnabled = process.env.NEXT_PUBLIC_EMMA_EMAIL_AUTH === "1";
+export const cloudSupportEnabled = process.env.NEXT_PUBLIC_EMMA_SUPPORT_MAIL === "1";
 export const GTFS_PART_BYTES = 5 * 1024 * 1024;
 export const MAX_GTFS_BYTES = 128 * 1024 * 1024;
 const BUCKET = "emma-gtfs";

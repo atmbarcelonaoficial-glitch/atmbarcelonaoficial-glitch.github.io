@@ -6,9 +6,9 @@ import { EmmaAuth, type EmmaAccount } from "./lib/emma-auth";
 import { endDemoSession, readDemoProject, storeDemoProject, type DemoAccount } from "./lib/emma-demo";
 import { EmmaIcon, EmmaLibrary, EmmaProfile, type FolderScope } from "./lib/emma-workspace";
 import { EmmaAbout, EmmaAccountRemoval, EmmaCloudProfile, EmmaSupport } from "./lib/emma-pages";
-import { checkEmmaAdmin, EmmaAdmin } from "./lib/emma-admin";
+import { checkEmmaAdmin, EmmaAdmin, EmmaSupportedProfile, EmmaSupportIndicator, EmmaSupportWorkspace, type AdminMember } from "./lib/emma-admin";
 import {
-  downloadOriginal, readCloudProject, sourcePartSizes, storeCloudProject, uploadOriginal,
+  cloudEnabled, downloadOriginal, readCloudProject, sourcePartSizes, storeCloudProject, uploadOriginal,
   type CloudProject, type CloudProjectSummary, type SourceDraft, type SourceInfo,
 } from "./lib/emma-cloud";
 import {
@@ -406,6 +406,8 @@ function Editor({ account, onDemoAccount }: { account: EmmaAccount | null; onDem
   const demo = account && "demo" in account ? account : null;
   const [screen, setScreen] = useState<EmmaScreen>(account ? "library" : "editor");
   const [isAdmin, setIsAdmin] = useState(false);
+  const [adminMember, setAdminMember] = useState<AdminMember | null>(null);
+  const [supportMember, setSupportMember] = useState<AdminMember | null>(null);
   const [deleteAccountOpen, setDeleteAccountOpen] = useState(false);
   const [folderScope, setFolderScope] = useState<FolderScope>(null);
   const draftFolderRef = useRef<string | null>(null);
@@ -1025,12 +1027,25 @@ function Editor({ account, onDemoAccount }: { account: EmmaAccount | null; onDem
     setNewProjectDialog(false);
   };
 
-  const requestNewProject = () => {
-    if (isDirty) setNewProjectDialog(true);
-    else resetProject();
+  const busyEditor = cloudSaving || switching || gtfsStatus === "reading" || Boolean(pdfProgress);
+
+  const openEditor = () => {
+    if (!busyEditor && !savingRef.current) setScreen("editor");
   };
 
-  const busyEditor = cloudSaving || switching || gtfsStatus === "reading" || Boolean(pdfProgress);
+  const startNewProject = () => {
+    const destinationFolder = screen === "library" ? folderScope : null;
+    resetProject();
+    draftFolderRef.current = destinationFolder;
+    setProjectListError("");
+    setScreen("editor");
+  };
+
+  const requestNewProject = () => {
+    if (busyEditor || savingRef.current) return;
+    if (isDirty) setNewProjectDialog(true);
+    else startNewProject();
+  };
 
   const navigateAccount = async (target: Exclude<EmmaScreen, "editor">) => {
     if (!account || busyEditor || savingRef.current || target === screen) return;
@@ -1041,13 +1056,6 @@ function Editor({ account, onDemoAccount }: { account: EmmaAccount | null; onDem
       closePdfPreview();
       setScreen(target);
     } finally { setSwitching(false); }
-  };
-
-  const createAccountProject = () => {
-    if (!account || busyEditor) return;
-    resetProject();
-    draftFolderRef.current = folderScope;
-    setScreen("editor");
   };
 
   const showProjects = async () => {
@@ -1171,29 +1179,51 @@ function Editor({ account, onDemoAccount }: { account: EmmaAccount | null; onDem
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const siteHeader = <SiteHeader account={account} screen={screen} onProjects={showProjects} onSignOut={signOut}
+  if (account && (demo || isAdmin) && supportMember) {
+    return <EmmaSupportNavigation key={supportMember.id} account={account} member={supportMember}
+      onExit={() => { setSupportMember(null); setScreen("admin"); }} />;
+  }
+
+  const siteHeader = <SiteHeader account={account} screen={screen} onEditor={openEditor} onNewProject={requestNewProject}
+    onProjects={showProjects} onSignOut={signOut}
     onProfile={() => navigateAccount("profile")} onSupport={() => navigateAccount("support")} onAbout={() => navigateAccount("about")}
-    onAdmin={isAdmin ? () => navigateAccount("admin") : undefined}
+    onAdmin={demo || isAdmin ? () => navigateAccount("admin") : undefined}
     onDelete={() => setDeleteAccountOpen(true)} busy={busyEditor || newProjectDialog || deleteAccountOpen} />;
   const accountRemoval = deleteAccountOpen && account && <EmmaAccountRemoval account={account}
     onClose={() => setDeleteAccountOpen(false)} onRemoved={() => onDemoAccount(null)}
     onSupport={() => { setDeleteAccountOpen(false); void navigateAccount("support"); }} />;
+  const newProjectConfirmation = newProjectDialog && <div className="modal-backdrop" role="presentation" onMouseDown={() => { if (!cloudSaving) setNewProjectDialog(false); }}>
+    <section className="new-project-dialog" role="dialog" aria-modal="true" aria-labelledby="new-project-title" onMouseDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => { if (event.key === "Escape" && !cloudSaving) setNewProjectDialog(false); }}>
+      <div className="dialog-icon" aria-hidden="true">＋</div>
+      <small>NOU PROJECTE</small>
+      <h2 id="new-project-title">Vols desar els canvis?</h2>
+      <p>El projecte actual té canvis sense desar. Si continues sense desar-los, es perdran.</p>
+      {cloudError && <p className="emma-cloud-error" role="alert">{cloudError}</p>}
+      <div className="dialog-actions">
+        <button className="quiet" autoFocus disabled={cloudSaving} onClick={() => setNewProjectDialog(false)}>Cancel·la</button>
+        <button className="danger" disabled={cloudSaving} onClick={startNewProject}>Descarta i crea’n un de nou</button>
+        <button className="confirm" disabled={cloudSaving} onClick={async () => { if (await saveProject()) startNewProject(); }}>{cloudSaving ? "Desant…" : "Desa i crea’n un de nou"}</button>
+      </div>
+    </section>
+  </div>;
 
   if (account && screen !== "editor") return <main className="emma-personal-shell">
     {siteHeader}
     {cloudError && <p className="emma-cloud-banner" role="alert">{cloudError}</p>}
-    <div inert={deleteAccountOpen}>
+    <div inert={deleteAccountOpen || newProjectDialog}>
       {screen === "support" ? <EmmaSupport account={account} />
         : screen === "about" ? <EmmaAbout />
-        : screen === "admin" ? "client" in account && isAdmin
-          ? <EmmaAdmin account={account} renderProject={(snapshot) => <AdminTimetable snapshot={snapshot} />} />
+        : screen === "admin" ? demo || ("client" in account && isAdmin)
+          ? <EmmaAdmin account={account} member={adminMember} onMember={setAdminMember} onSupport={setSupportMember} />
           : <p className="emma-info-page" role="alert">No tens accés al panell d’administració.</p>
         : screen === "profile" ? "client" in account ? <EmmaCloudProfile account={account} /> : <EmmaProfile account={account} onAccount={onDemoAccount} />
-        : <EmmaLibrary account={account} scope={folderScope} onScope={setFolderScope} onNew={createAccountProject}
+        : <EmmaLibrary account={account} scope={folderScope} onScope={setFolderScope} onNew={requestNewProject}
         onOpen={openProject} onDelete={(id) => { if (id === cloudIdRef.current) resetProject(); }}
         busy={switching} error={projectListError} />}
     </div>
     {accountRemoval}
+    {newProjectConfirmation}
   </main>;
 
   return (
@@ -1207,7 +1237,6 @@ function Editor({ account, onDemoAccount }: { account: EmmaAccount | null; onDem
           <nav className="workspace-path" aria-label="Document actual"><span>Eina d’horaris</span><i>/</i><b>{lineCode || "Nou projecte"}</b></nav>
         </div>
         <div className="top-actions">
-          <button className="new-project-action" onClick={requestNewProject} disabled={busyEditor}><span>＋</span> Nou projecte</button>
           <span className={`saved ${isDirty ? "dirty" : ""}`} role="status"><i /> {cloudSaving ? "Desant…" : hasProjectData ? (isDirty ? "Canvis sense desar" : account && !demo ? "Desat al teu compte" : "Desat en local") : "Projecte buit"}</span>
           <button className="ghost" onClick={saveProject} disabled={!isDirty || busyEditor}>Desa</button>
           <button className="ghost" onClick={() => exportPdf(false, true)} disabled={!stops.length || Boolean(pdfProgress)}>{pdfProgress || "Previsualitza PDF"}</button>
@@ -1218,7 +1247,7 @@ function Editor({ account, onDemoAccount }: { account: EmmaAccount | null; onDem
       {cloudError && <p className="emma-cloud-banner" role="alert">{cloudError}</p>}
       <section className="workspace" inert={switching || newProjectDialog || deleteAccountOpen}>
         <aside className="sidebar">
-          <div className="project-line"><span>Projecte</span><button>{lineCode ? `Emma · línia ${lineCode}` : "Nou projecte"}</button></div>
+          <div className="project-line"><span>Projecte</span><b>{lineCode ? `Emma · línia ${lineCode}` : "Nou projecte"}</b></div>
           <div className="tabs">
             <button className={activeTab === "design" ? "active" : ""} onClick={() => setActiveTab("design")}>Disseny</button>
             <button className={activeTab === "data" ? "active" : ""} onClick={() => setActiveTab("data")}>Dades <b>{stops.length}</b></button>
@@ -1349,8 +1378,8 @@ function Editor({ account, onDemoAccount }: { account: EmmaAccount | null; onDem
                 <span className="empty-sheet-icon" aria-hidden="true">↑</span>
                 <small>PROJECTE NOU</small>
                 <h2>Comença amb un fitxer GTFS</h2>
-                <p>Puja el paquet <b>.zip</b> de l’operador. Emma prepararà les línies, els sentits, els períodes i totes les versions per parada.</p>
-                <button onClick={() => fileRef.current?.click()}>Puja un GTFS.zip <span>→</span></button>
+                <p>Puja el <b>GTFS.zip</b> de l’operador. Emma llegirà les línies, les parades i els horaris perquè puguis preparar el pòster.</p>
+                <button type="button" className="emma-ui-primary" onClick={() => fileRef.current?.click()} disabled={busyEditor}>Puja un GTFS.zip</button>
                 <em>El fitxer es processa localment al navegador</em>
               </div>
             </article></div> : renderedVersions.map(({ page, stop, stopIndex, overview, periodLabel, periodNotes }, versionIndex) => <TimetablePage
@@ -1386,20 +1415,7 @@ function Editor({ account, onDemoAccount }: { account: EmmaAccount | null; onDem
         </section>
       </section>
       {accountRemoval}
-      {newProjectDialog && <div className="modal-backdrop" role="presentation" onMouseDown={() => { if (!cloudSaving) setNewProjectDialog(false); }}>
-        <section className="new-project-dialog" role="dialog" aria-modal="true" aria-labelledby="new-project-title" onMouseDown={(event) => event.stopPropagation()}>
-          <div className="dialog-icon" aria-hidden="true">＋</div>
-          <small>NOU PROJECTE</small>
-          <h2 id="new-project-title">Vols desar els canvis?</h2>
-          <p>El projecte actual té canvis sense desar. Si continues sense desar-los, es perdran.</p>
-          {cloudError && <p className="emma-cloud-error" role="alert">{cloudError}</p>}
-          <div className="dialog-actions">
-            <button className="quiet" disabled={cloudSaving} onClick={() => setNewProjectDialog(false)}>Cancel·la</button>
-            <button className="danger" disabled={cloudSaving} onClick={resetProject}>Descarta i crea’n un de nou</button>
-            <button className="confirm" disabled={cloudSaving} onClick={async () => { if (await saveProject()) resetProject(); }}>{cloudSaving ? "Desant…" : "Desa i crea’n un de nou"}</button>
-          </div>
-        </section>
-      </div>}
+      {newProjectConfirmation}
       {pendingRemoval && <div className="modal-backdrop editor-confirm-backdrop" role="presentation" onMouseDown={() => setPendingRemoval(null)}>
         <section className="new-project-dialog remove-stop-dialog" role="dialog" aria-modal="true" aria-labelledby="remove-stop-title" onMouseDown={(event) => event.stopPropagation()}>
           <div className="dialog-icon" aria-hidden="true">!</div>
@@ -1421,6 +1437,25 @@ function Editor({ account, onDemoAccount }: { account: EmmaAccount | null; onDem
       {lastRemoved && <div className="undo-toast" role="status"><span><b>Parada eliminada</b>{lastRemoved.stop.name}</span><button onClick={undoRemoveStop}>Desfés</button><button className="dismiss" onClick={() => setLastRemoved(null)} aria-label="Tanca">×</button></div>}
     </main>
   );
+}
+
+function EmmaSupportNavigation({ account, member, onExit }: { account: EmmaAccount; member: AdminMember; onExit: () => void }) {
+  const [screen, setScreen] = useState<Exclude<EmmaScreen, "editor" | "admin">>("library");
+  const shell = useRef<HTMLElement>(null);
+  useEffect(() => { shell.current?.scrollTo({ top: 0 }); }, [screen]);
+
+  return <main className="emma-personal-shell emma-support-shell" ref={shell}>
+    <SiteHeader account={account} screen={screen} busy={false} onProjects={() => setScreen("library")}
+      onEditor={() => setScreen("library")} editorLabel="Emma — Ves als horaris en mode de suport"
+      onProfile={() => setScreen("profile")} onSupport={() => setScreen("support")} onAbout={() => setScreen("about")} />
+    <div hidden={screen !== "library"}>
+      <EmmaSupportWorkspace account={account} member={member} renderProject={(snapshot) => <AdminTimetable snapshot={snapshot} />} />
+    </div>
+    {screen === "profile" && <EmmaSupportedProfile member={member} />}
+    {screen === "support" && <EmmaSupport viewerEmail={member.email || ""} />}
+    {screen === "about" && <EmmaAbout />}
+    <EmmaSupportIndicator member={member} onExit={onExit} />
+  </main>;
 }
 
 function AdminTimetable({ snapshot }: { snapshot: unknown }) {
@@ -1531,8 +1566,9 @@ function TimetablePage({ page, layout, circular, frequency, currentStop, overvie
   </div>;
 }
 
-function SiteHeader({ account, onProjects, onSignOut, busy, onProfile, onSupport, onAbout, onDelete, onAdmin, screen }: {
-  account: EmmaAccount | null; onProjects: () => void; onSignOut: () => void; onDelete: () => void; busy: boolean;
+function SiteHeader({ account, onEditor, editorLabel = "Emma — Ves al creador d’horaris", onNewProject, onProjects, onSignOut, busy, onProfile, onSupport, onAbout, onDelete, onAdmin, screen }: {
+  account: EmmaAccount | null; onProjects: () => void; onSignOut?: () => void; onDelete?: () => void; busy: boolean;
+  onEditor: () => void; editorLabel?: string; onNewProject?: () => void;
   onProfile: () => void; onSupport: () => void; onAbout: () => void; onAdmin?: () => void; screen: EmmaScreen;
 }) {
   const [open, setOpen] = useState(false);
@@ -1565,8 +1601,13 @@ function SiteHeader({ account, onProjects, onSignOut, busy, onProfile, onSupport
   };
 
   return <header className="site-header">
-    <div className="site-logo" aria-label="Emma, creador d’horaris"><i className="emma-pulse" aria-hidden="true" /><strong>Emma</strong><span>Creador d’horaris</span></div>
-    {account && <div className="emma-user-menu" ref={menuRef} onBlur={(event) => {
+    <button className="site-logo" type="button" aria-label={editorLabel} title={editorLabel} aria-current={screen === "editor" ? "page" : undefined}
+      disabled={busy} onClick={onEditor}><i className="emma-pulse" aria-hidden="true" /><strong>Emma</strong><span>Creador d’horaris</span></button>
+    <div className="emma-site-actions">
+      {onNewProject && <button className={`emma-site-new ${screen === "library" || screen === "editor" ? "emma-ui-plain" : "emma-ui-primary"}`}
+        type="button" disabled={busy} onClick={onNewProject}><EmmaIcon name="plus" /> Nou projecte</button>}
+      {!account && cloudEnabled && <a className="emma-ui-plain emma-site-login" href="/">Inicia sessió</a>}
+      {account && <div className="emma-user-menu" ref={menuRef} onBlur={(event) => {
       if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
     }}>
       <button className="emma-user-toggle" ref={toggleRef} type="button" aria-label="Menú de perfil" title="Menú de perfil"
@@ -1577,12 +1618,14 @@ function SiteHeader({ account, onProjects, onSignOut, busy, onProfile, onSupport
         <button type="button" onClick={() => act(onProjects)} aria-current={screen === "library" ? "page" : undefined}><EmmaIcon name="folder" /> Els meus projectes</button>
         <button type="button" onClick={() => act(onSupport)} aria-current={screen === "support" ? "page" : undefined}><EmmaIcon name="help" /> Atenció i ajuda</button>
         <button type="button" onClick={() => act(onAbout)} aria-current={screen === "about" ? "page" : undefined}><EmmaIcon name="about" /> El projecte</button>
-        {onAdmin && <button type="button" onClick={() => act(onAdmin)} aria-current={screen === "admin" ? "page" : undefined}><EmmaIcon name="grid" /> Administració</button>}
-        <div className="emma-user-divider" />
-        <button type="button" onClick={() => act(onSignOut)}><EmmaIcon name="logout" /> Tanca la sessió</button>
-        <button type="button" className="emma-user-danger" onClick={() => act(onDelete)}><EmmaIcon name="trash" /> Elimina el compte</button>
+        <a href="/privacitat/" target="_blank" rel="noopener noreferrer"><EmmaIcon name="about" /> Privacitat i condicions d’ús</a>
+        {onAdmin && <button type="button" onClick={() => act(onAdmin)} aria-current={screen === "admin" ? "page" : undefined}><EmmaIcon name="grid" /> {demo ? "Administració (demo)" : "Administració"}</button>}
+        {(onSignOut || onDelete) && <div className="emma-user-divider" />}
+        {onSignOut && <button type="button" onClick={() => act(onSignOut)}><EmmaIcon name="logout" /> Tanca la sessió</button>}
+        {onDelete && <button type="button" className="emma-user-danger" onClick={() => act(onDelete)}><EmmaIcon name="trash" /> Elimina el compte</button>}
       </nav>
-    </div>}
+      </div>}
+    </div>
   </header>;
 }
 

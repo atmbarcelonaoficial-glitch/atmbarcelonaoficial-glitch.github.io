@@ -54,3 +54,18 @@ test("no asset or user can be removed for protected accounts or a foreign asset 
     assert.equal(response.status, condition === "protected" ? 403 : 502);
   }
 });
+
+test("modern Supabase secret keys are sent only as apikey in server requests", async () => {
+  const serverKey = "sb_secret_test";
+  const handler = createEmmaRemovalHandler({ ...config, serverKey }, async (url, init) => {
+    if (url.endsWith("/auth/v1/user")) return identity();
+    if (url.endsWith("/emma_begin_closure")) return Response.json("ready");
+    assert.equal(init.headers.apikey, serverKey);
+    assert.equal(init.headers.authorization, undefined);
+    if (url.endsWith("/emma_closure_paths")) return Response.json([]);
+    assert.ok(url.endsWith(`/admin/users/${uid}`));
+    assert.equal(init.method, "DELETE");
+    return Response.json({});
+  });
+  assert.equal((await handler(request())).status, 200);
+});

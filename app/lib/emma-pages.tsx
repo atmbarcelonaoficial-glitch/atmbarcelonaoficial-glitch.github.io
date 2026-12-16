@@ -4,10 +4,11 @@ import { useState, type FormEvent } from "react";
 import type { EmmaAccount } from "./emma-auth";
 import { deleteDemoAccount } from "./emma-demo";
 import { EmmaInfoHeading, EmmaPanel, EmmaProfileHeading } from "./emma-workspace";
-import type { CloudAccount } from "./emma-cloud";
+import { cloudEmailAuthEnabled, cloudSupportEnabled, type CloudAccount } from "./emma-cloud";
 
-export function EmmaSupport({ account }: { account: EmmaAccount }) {
-  const demo = "demo" in account;
+export function EmmaSupport({ account, viewerEmail }: { account: EmmaAccount; viewerEmail?: never } | { account?: never; viewerEmail: string }) {
+  const demo = account && "demo" in account;
+  const available = Boolean(demo || cloudSupportEnabled);
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
   const [state, setState] = useState<"idle" | "sending" | "sent" | "error">("idle");
@@ -16,7 +17,7 @@ export function EmmaSupport({ account }: { account: EmmaAccount }) {
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (!available || !account || busy) return;
     const body = { subject: subject.trim(), message: message.trim() };
     if (body.subject.length < 3 || body.message.length < 10) {
       setState("error");
@@ -46,23 +47,23 @@ export function EmmaSupport({ account }: { account: EmmaAccount }) {
 
   return <section className="emma-info-page" aria-labelledby="emma-support-title">
     <EmmaInfoHeading label="ATENCIÓ I AJUDA" title="Necessites ajuda?" titleId="emma-support-title"
-      description="Tens un dubte o has detectat un problema? Explica’ns què necessites." />
-    <form className="emma-settings-form emma-support-form" onSubmit={send}>
-      <label>Correu de resposta<input type="email" readOnly value={account.email} /></label>
+      description={available ? "Tens un dubte o has detectat un problema? Explica’ns què necessites." : "El formulari de contacte no està actiu durant la versió pilot."} />
+    {available && <form className="emma-settings-form emma-support-form" onSubmit={send}>
+      <label>Correu de resposta<input type="email" readOnly value={account?.email ?? viewerEmail ?? ""} /></label>
       <label>Assumpte<input required minLength={3} maxLength={120} value={subject}
-        onChange={(event) => setSubject(event.target.value)} placeholder="Per exemple: el PDF no es genera" disabled={busy} /></label>
+        onChange={(event) => setSubject(event.target.value)} placeholder="Per exemple: el PDF no es genera" disabled={busy || !account} /></label>
       <label>Missatge<textarea required minLength={10} maxLength={4000} rows={6} value={message}
-        onChange={(event) => setMessage(event.target.value)} placeholder="Què estaves fent i què ha passat?" disabled={busy} /></label>
-      <p className="emma-profile-note">No hi incloguis contrasenyes ni dades sensibles.</p>
+        onChange={(event) => setMessage(event.target.value)} placeholder="Què estaves fent i què ha passat?" disabled={busy || !account} /></label>
+      <p className="emma-profile-note">{account ? "No hi incloguis contrasenyes ni dades sensibles." : "En mode de suport no es poden enviar missatges en nom de l’usuari."}</p>
       {demo && <div className="emma-demo-notice"><b>Demo local</b> · Pots provar el formulari, però no s’enviarà cap correu real.</div>}
       {state === "error" && <p className="emma-inline-error" role="alert">{errorText}</p>}
       {state === "sent" && <p className="emma-inline-success" role="status">{demo
         ? "Enviament simulat correctament. No s’ha enviat cap correu."
         : "Hem rebut el teu missatge. Et respondrem al correu del teu compte."}</p>}
-      <div className="emma-form-actions"><button className="emma-ui-primary" type="submit" disabled={busy}>
+      <div className="emma-form-actions"><button className="emma-ui-primary" type="submit" disabled={busy || !account}>
         {busy ? "Enviant…" : demo ? "Prova l’enviament" : "Envia el missatge"}
       </button></div>
-    </form>
+    </form>}
   </section>;
 }
 
@@ -115,7 +116,7 @@ export function EmmaCloudProfile({ account }: { account: CloudAccount }) {
         <div className="emma-form-actions"><button className="emma-ui-primary" disabled={busy || name.trim() === account.name}>Desa el nom</button></div>
       </form>
     </section>
-    {account.provider === "email" && <section className="emma-profile-card">
+    {cloudEmailAuthEnabled && account.provider === "email" && <section className="emma-profile-card">
       <h2>Contrasenya</h2>
       <form className="emma-settings-form" onSubmit={(event) => { event.preventDefault(); void run("password", async () => {
         if (password !== repeat) throw new Error("Les contrasenyes no coincideixen.");
