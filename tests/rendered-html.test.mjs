@@ -30,7 +30,12 @@ test("server-renders the Emma GTFS product shell", async () => {
   assert.match(html, /Eina d’horaris/i);
   assert.match(html, /Comença amb un fitxer GTFS/i);
   assert.match(html, /Puja un GTFS\.zip/i);
+  assert.match(html, /aria-label="Apartats de l’editor"/);
+  for (const label of ["Pujar fitxer", "Línia", "Parades", "Layout", "Info", "Marca"]) {
+    assert.ok(html.includes(`aria-label="${label}"`), `Missing editor panel: ${label}`);
+  }
   assert.match(html, /Nou projecte/i);
+  assert.match(html, />Obre<\/button>/);
   assert.doesNotMatch(html, />Inici<|>Projectes<|>Contacte</i);
 });
 
@@ -88,7 +93,7 @@ test("keeps GTFS import, adaptive templates and pagination connected", async () 
   assert.match(page, /charsPerRow/);
   assert.match(page, /CONTINUACIÓ/);
   assert.match(page, /function FrequencyTable/);
-  assert.match(page, /exportPdf/);
+  assert.match(page, /exportDocument/);
   assert.match(page, /canvasWithUniformBleed/);
   assert.match(page, /PRINT_PIXELS_PER_MM = 12/);
   assert.match(page, /PRINT_BLEED_MM = 3/);
@@ -100,7 +105,8 @@ test("keeps GTFS import, adaptive templates and pagination connected", async () 
   assert.match(page, /wrapper\.style\.fontFamily = inheritedStyle\.fontFamily/);
   assert.match(page, /toDataURL\("image\/png"\)/);
   assert.match(page, /pdf\.addImage\(image, "PNG"/);
-  assert.match(page, /pdf\.addImage\(image, "PNG", PRINT_SLUG_MM, PRINT_SLUG_MM, PRINT_ARTWORK_WIDTH_MM, PRINT_ARTWORK_HEIGHT_MM/);
+  assert.match(page, /print \? \[PRINT_PAGE_WIDTH_MM, PRINT_PAGE_HEIGHT_MM\] : \[210, 297\]/);
+  assert.match(page, /const inset = print \? PRINT_SLUG_MM : 0/);
   assert.match(page, /setPrintPageBoxes/);
   assert.match(page, /drawCropMarks\(pdf\)/);
   assert.match(page, /page\.bleedBox = box/);
@@ -125,14 +131,22 @@ test("keeps GTFS import, adaptive templates and pagination connected", async () 
   assert.match(page, /isTerminal = i === 0 \|\| i === stops\.length - 1/);
   assert.match(page, /is-terminal/);
   assert.match(page, /Visió general/);
-  assert.match(page, /setGeneralView/);
+  assert.match(page, /const defaultGeneralView = true/);
+  assert.match(page, /useState\(defaultGeneralView\)/);
+  assert.match(page, /setGeneralView\(defaultGeneralView\)/);
+  assert.match(page, /Disseny per parada/);
+  assert.match(page, /aria-labelledby="emma-stop-design-title"[^>]+aria-checked=\{!generalView\}/);
+  assert.match(page, /setGeneralView\(data\.generalView\)/);
   assert.match(page, /generalView \? 1 : periodVariants\.reduce/);
-  assert.match(page, /includeAllVersions && !generalView/);
-  assert.match(page, /const pagesToExport = includeStopVersions \? allRenderedVersions : currentRenderedVersions/);
+  assert.match(page, /const pagesToExport = generalView \? currentRenderedVersions : allRenderedVersions/);
   assert.match(page, /setExportPage\(pagesToExport\[index\]\)/);
   assert.doesNotMatch(page, /setBatchPrint/);
-  assert.match(page, /pdfPreview/);
-  assert.match(page, /Previsualització del PDF/);
+  assert.match(page, /className="emma-download-button"[^\n]+aria-haspopup="dialog"/);
+  assert.match(page, /<EmmaIcon name="download" \/> Descarrega/);
+  assert.match(page, /PDF preparat per a impremta/);
+  assert.match(page, /renderTimetableSvg/);
+  assert.match(page, /zipSync\(files\)/);
+  assert.doesNotMatch(page, /Previsualitza PDF/);
   assert.match(page, /className="service-pill"/);
   assert.match(page, /<div className="line-badge"[^>]+><span>\{lineCode\}<\/span><\/div>/);
   assert.match(page, /<td key=\{tripIndex\}><span>\{trip\[stopIndex\] \|\| "—"\}<\/span><\/td>/);
@@ -143,12 +157,22 @@ test("keeps GTFS import, adaptive templates and pagination connected", async () 
   assert.doesNotMatch(page, /window\.open/);
   assert.match(page, /overview:\s*true/);
   assert.match(page, /leftLogoRef/);
-  assert.match(page, /footer-accordion/);
+  assert.match(page, /<EditorSidebar/);
+  assert.match(page, /Desa els logos per defecte/);
+  assert.match(page, /Substitueix el GTFS/);
+  assert.match(page, /Desa els canvis/);
+  assert.match(page, /<EmmaSaveProject/);
+  assert.doesNotMatch(page, /setTimeout\([^\n]*saveProject/);
+  assert.match(page, /useState<ScheduleMode>\(defaultScheduleMode\)/);
+  assert.match(page, /setScheduleMode\(defaultScheduleMode\)/);
+  assert.match(page, /role="switch"[^>]+aria-labelledby="schedule-frequency-label"[^>]+aria-checked=\{useFrequency\}/);
+  assert.match(page, /scheduleMode: savedScheduleMode/);
+  assert.match(page, /const frequency = restoreScheduleMode\(data\.scheduleMode\) === "frequency"/);
   assert.match(page, /routeSearchOptions/);
   assert.match(page, /normalizeRouteSearch/);
-  assert.match(page, /Cerca ràpida/);
+  assert.doesNotMatch(page, /Cerca ràpida/);
   assert.match(page, /gtfs-route-suggestions/);
-  assert.match(page, /Codi, nom o destinació/);
+  assert.match(page, /Escriu el codi de línia/);
   assert.match(css, /\.route-search-field/);
   assert.match(page, /lineTitle \|\| \[origin, destination\]/);
   assert.match(page, /setZoom/);
@@ -156,6 +180,7 @@ test("keeps GTFS import, adaptive templates and pagination connected", async () 
   assert.match(css, /panel-scroll[^}]*overflow-y:auto/);
   assert.match(css, /--preview-zoom/);
   assert.match(css, /transform:scale\(var\(--preview-zoom,1\)\)/);
+  assert.match(css, /body\.pdf-exporting \.paper-stack \.timetable\{[^}]*transform:none!important;transition:none!important/);
   assert.match(css, /break-after:\s*page/);
   assert.match(css, /@page\{size:A4 portrait;margin:0\}/);
   assert.match(css, /width:210mm!important/);
@@ -164,7 +189,8 @@ test("keeps GTFS import, adaptive templates and pagination connected", async () 
   assert.match(css, /paper-stack>\.paper-wrap:before/);
   assert.match(css, /\.stop-drag-handle/);
   assert.match(css, /\.remove-stop-dialog/);
-  assert.match(css, /\.pdf-preview-dialog/);
+  assert.match(css, /\.emma-download-dialog/);
+  assert.match(css, /\.emma-download-button\{[^}]*linear-gradient\(45deg,#008c81,#b7dc28\)/);
   assert.match(css, /\.route-stop\.is-terminal b/);
   assert.match(css, /--overview-time-size:8px/);
   assert.match(css, /overview-dense\{--overview-time-size:7\.8px/);

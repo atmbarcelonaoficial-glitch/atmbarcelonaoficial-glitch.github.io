@@ -38,11 +38,18 @@ carpetes i GTFS es desen en aquest navegador (IndexedDB), no a Supabase.
 
 Per provar la recuperació: entra, crea una carpeta o deixa el projecte sense
 carpeta, fes **Nou horari → Carrega un GTFS de mostra**, edita’l i prem **Desa**.
-Torna a **Els meus projectes** i obre’l: es recuperen el GTFS i les edicions,
+Tria un nom i, opcionalment, una carpeta. Després, prem **Desa els canvis**
+per actualitzar el mateix projecte: Emma no desa les edicions automàticament.
+Fes servir **Obre** per accedir a **Els meus projectes** i reprendre un horari:
+es recuperen el GTFS i les edicions,
 amb el mateix disseny, parades, període, vista i zoom. El menú de tres punts
 permet canviar el nom, moure o eliminar un projecte.
+Sense compte, els projectes desats i els GTFS es queden en aquest navegador.
 La vista principal mostra les carpetes primer i els projectes independents
-sota seu. Obre una carpeta per veure els projectes que conté.
+sota seu. Obre una carpeta per veure’n les subcarpetes i els projectes.
+Pots arrossegar un projecte o una carpeta a una altra carpeta o a un element
+del camí superior. També ho pots fer amb **Mou a una carpeta**, al menú de
+tres punts. No es pot moure una carpeta dins d’una subcarpeta seva.
 
 El mode de demo només funciona en loopback i està desactivat per defecte.
 No fa cap canvi al projecte de Supabase ni al web publicat.
@@ -87,11 +94,13 @@ Supabase. També es pot obrir l’editor sense compte, però aquest mode no desa
 res al núvol. L’[avís provisional](https://atmbarcelonaoficial-glitch.github.io/privacitat/) és públic. L’accés per correu
 i el formulari de contacte no estan activats en aquesta versió.
 
-> **Projecte de l’ATM existent:** l’esquema de les tres migracions de desembre
-> de 2026 es va aplicar al projecte `lkolvouvlbojwlcwfscy` des de l’editor SQL.
+> **Projecte de l’ATM existent:** l’esquema de les quatre migracions de desembre
+> de 2026 (inclosa la de subcarpetes) es va aplicar al projecte
+> `lkolvouvlbojwlcwfscy` des de l’editor SQL.
 > Abans de fer-hi el primer `db push`, verifica l’esquema i concilia l’historial
 > remot amb `supabase migration repair --status applied` per a les versions
-> `20261214090631`, `20261214111238` i `20261214111824`. No les tornis a executar.
+> `20261214090631`, `20261214111238`, `20261214111824` i `20261218093114`.
+> No les tornis a executar.
 
 1. Crea un projecte Supabase dedicat, amb la Data API activa. Aplica la migració
    de `supabase/migrations/` amb la CLI de Supabase, verificant primer el
@@ -148,6 +157,9 @@ i el formulari de contacte no estan activats en aquesta versió.
 
 El ZIP es desa en fragments privats per admetre fitxers de fins a 128 MiB a
 Emma; l’espai total del projecte continua subjecte als límits de Supabase.
+Els logos per defecte s’emmagatzemen separadament dels fitxers de cada
+projecte, dins la mateixa àrea privada del compte. Es copien als horaris
+nous; la reobertura d’un horari manté els logos de la versió desada.
 
 ### Enviament del formulari d’ajuda
 

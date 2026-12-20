@@ -1,4 +1,6 @@
 import type { CloudProject, CloudProjectSummary, SourceInfo } from "./emma-cloud";
+import { checkedFooterLogos, emptyFooterLogos, type FooterLogos } from "./emma-brand.ts";
+import { canMoveFolder } from "./emma-folders.ts";
 
 export const demoEnabled = process.env.NEXT_PUBLIC_EMMA_LOCAL_DEMO === "1";
 const sessionKey = "emma-demo-session";
@@ -6,8 +8,10 @@ const accountStores = ["accounts", "folders", "projects"];
 let database: Promise<IDBDatabase> | undefined;
 
 export type DemoAccount = { demo: true; id: string; email: string; name: string; provider: "email" | "google" };
-type AccountRecord = DemoAccount & { secret?: { salt: Uint8Array<ArrayBuffer>; hash: number[] } };
-export type DemoFolder = { id: string; owner: string; name: string };
+export type LocalWorkspace = Pick<DemoAccount, "demo" | "id">;
+export const guestWorkspace: LocalWorkspace = { demo: true, id: "emma-guest-workspace" };
+type AccountRecord = DemoAccount & { secret?: { salt: Uint8Array<ArrayBuffer>; hash: number[] }; footerLogos?: FooterLogos };
+export type DemoFolder = { id: string; owner: string; name: string; parentId?: string | null };
 export type DemoProject = CloudProjectSummary & { folderId: string | null };
 type ProjectRecord = DemoProject & { owner: string; original: Blob | null; snapshot: object; customTitle?: string };
 
@@ -159,47 +163,66 @@ export async function deleteDemoAccount(account: DemoAccount) {
   endDemoSession();
 }
 
+export function readDemoFooterLogos(account: DemoAccount) {
+  return transaction(["accounts"], "readonly", async (store) => {
+    const row: AccountRecord | undefined = await result(store("accounts").get(account.id));
+    if (!row) throw new Error("El compte ja no existeix.");
+    return checkedFooterLogos(row.footerLogos ?? emptyFooterLogos);
+  });
+}
+
+export async function writeDemoFooterLogos(account: DemoAccount, logos: FooterLogos) {
+  const footerLogos = checkedFooterLogos(logos);
+  await transaction(["accounts"], "readwrite", async (store) => {
+    const accounts = store("accounts");
+    const row: AccountRecord | undefined = await result(accounts.get(account.id));
+    if (!row) throw new Error("El compte ja no existeix.");
+    await result(accounts.put({ ...row, footerLogos }));
+  });
+}
+
 function projectSummary({ id, title, source, folderId, updated_at }: ProjectRecord): DemoProject {
   return { id, title, source, folderId, updated_at };
 }
 
-export function demoLibrary(account: DemoAccount) {
+export function demoLibrary(account: LocalWorkspace) {
   return transaction(["accounts", "folders", "projects"], "readonly", async (store) => {
-    if (!(await result(store("accounts").getKey(account.id)))) throw new Error("El compte ja no existeix.");
+    if (account.id !== guestWorkspace.id && !(await result(store("accounts").getKey(account.id)))) throw new Error("El compte ja no existeix.");
     const [folders, projects]: [DemoFolder[], ProjectRecord[]] = await Promise.all([
       result(store("folders").index("owner").getAll(account.id)), result(store("projects").index("owner").getAll(account.id)),
     ]);
     return {
-      folders: folders.sort((a, b) => a.name.localeCompare(b.name, "ca")),
+      folders: folders.sort((a, b) => a.name.localeCompare(b.name, "ca")).map((folder) => ({ ...folder, parentId: folder.parentId ?? null })),
       projects: projects.map(projectSummary).sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
     };
   });
 }
 
-export function storeDemoProject(account: DemoAccount, id: string, previous: CloudProject | null, title: string,
+export function storeDemoProject(account: LocalWorkspace, id: string, previous: CloudProject | null, title: string,
   snapshot: object, source: SourceInfo | null, original: File | null, folderId: string | null,
 ) {
   return transaction(["accounts", "folders", "projects"], "readwrite", async (store) => {
-    if (!(await result(store("accounts").getKey(account.id)))) throw new Error("El compte ja no existeix.");
+    if (account.id !== guestWorkspace.id && !(await result(store("accounts").getKey(account.id)))) throw new Error("El compte ja no existeix.");
     const projects = store("projects");
     const row: ProjectRecord | undefined = await result(projects.get(id));
     if ((row && row.owner !== account.id) || row?.updated_at !== previous?.updated_at) {
       throw new Error("Aquest projecte ha canviat en una altra sessió. Torna’l a obrir abans de continuar.");
     }
-    const folder: DemoFolder | undefined = folderId ? await result(store("folders").get(folderId)) : undefined;
+    const folder: DemoFolder | undefined = !row && folderId ? await result(store("folders").get(folderId)) : undefined;
+    if (!row && folderId && folder?.owner !== account.id) throw new Error("La carpeta de destinació no està disponible.");
     if (source && (!original || original.size !== source.bytes)) throw new Error("Falta el fitxer GTFS original.");
     const updated_at = new Date(Math.max(Date.now(), row ? Date.parse(row.updated_at) + 1 : 0)).toISOString();
     const entry: ProjectRecord = {
       id, owner: account.id, snapshot, source, original,
-      folderId: row ? row.folderId : folder?.owner === account.id ? folder.id : null,
-      title: row?.customTitle || title.trim().slice(0, 200) || "Horari sense títol", customTitle: row?.customTitle, updated_at,
+      folderId: row ? row.folderId : folderId,
+      title: row?.title || title.trim().slice(0, 200) || "Horari sense títol", customTitle: row?.customTitle, updated_at,
     };
     await result(projects.put(entry));
     return projectSummary(entry);
   });
 }
 
-export function readDemoProject(account: DemoAccount, id: string) {
+export function readDemoProject(account: LocalWorkspace, id: string) {
   return transaction(["projects"], "readonly", async (store) => {
     const row: ProjectRecord | undefined = await result(store("projects").get(id));
     if (!row || row.owner !== account.id) throw new Error("El projecte no està disponible en aquest compte.");
@@ -207,15 +230,16 @@ export function readDemoProject(account: DemoAccount, id: string) {
   });
 }
 
-export function writeDemoFolder(account: DemoAccount, name: string, id: string = crypto.randomUUID()) {
+export function writeDemoFolder(account: LocalWorkspace, name: string, id: string = crypto.randomUUID(), parentId: string | null = null) {
   return transaction(["accounts", "folders"], "readwrite", async (store) => {
-    if (!(await result(store("accounts").getKey(account.id)))) throw new Error("El compte ja no existeix.");
+    if (account.id !== guestWorkspace.id && !(await result(store("accounts").getKey(account.id)))) throw new Error("El compte ja no existeix.");
     const folders = store("folders");
     const owner = account.id;
-    const next = { id, owner, name: nameFor(name) };
     const existing: DemoFolder[] = await result(folders.index("owner").getAll(owner));
     const entry: DemoFolder | undefined = await result(folders.get(id));
     if (entry && entry.owner !== owner) throw new Error("La carpeta no està disponible.");
+    if (!entry && parentId !== null && !existing.some((folder) => folder.id === parentId)) throw new Error("La carpeta de destinació no està disponible.");
+    const next = { id, owner, name: nameFor(name), parentId: entry ? entry.parentId ?? null : parentId };
     if (existing.some((folder) => folder.id !== id && folder.name.toLocaleLowerCase("ca") === next.name.toLocaleLowerCase("ca"))) {
       throw new Error("Ja tens una carpeta amb aquest nom.");
     }
@@ -224,20 +248,36 @@ export function writeDemoFolder(account: DemoAccount, name: string, id: string =
   });
 }
 
-export function removeDemoFolder(account: DemoAccount, id: string) {
+export function moveDemoFolder(account: LocalWorkspace, id: string, parentId: string | null) {
+  return transaction(["folders"], "readwrite", async (store) => {
+    const folders = store("folders");
+    const owned: DemoFolder[] = await result(folders.index("owner").getAll(account.id));
+    const byId = new Map(owned.map((folder) => [folder.id, folder]));
+    const folder = byId.get(id);
+    if (!folder || (parentId !== null && !byId.has(parentId))) throw new Error("La carpeta no està disponible.");
+    if (!canMoveFolder(byId, id, parentId)) throw new Error("No pots moure una carpeta dins d’ella mateixa ni d’una subcarpeta seva.");
+    await result(folders.put({ ...folder, parentId }));
+  });
+}
+
+export function removeDemoFolder(account: LocalWorkspace, id: string) {
   return transaction(["folders", "projects"], "readwrite", async (store) => {
     const folders = store("folders");
     const folder: DemoFolder | undefined = await result(folders.get(id));
     if (!folder || folder.owner !== account.id) throw new Error("La carpeta no està disponible.");
     const projects = store("projects");
-    const rows: ProjectRecord[] = await result(projects.index("owner").getAll(account.id));
-    await Promise.all(rows.filter((project) => project.folderId === id)
-      .map((project) => result(projects.put({ ...project, folderId: null }))));
+    const [rows, owned]: [ProjectRecord[], DemoFolder[]] = await Promise.all([
+      result(projects.index("owner").getAll(account.id)), result(folders.index("owner").getAll(account.id)),
+    ]);
+    await Promise.all([
+      ...rows.filter((project) => project.folderId === id).map((project) => result(projects.put({ ...project, folderId: null }))),
+      ...owned.filter((child) => child.parentId === id).map((child) => result(folders.put({ ...child, parentId: null }))),
+    ]);
     await result(folders.delete(id));
   });
 }
 
-export function editDemoProject(account: DemoAccount, id: string, change: { title: string } | { folderId: string | null } | "delete") {
+export function editDemoProject(account: LocalWorkspace, id: string, change: { title: string } | { folderId: string | null } | "delete") {
   return transaction(["folders", "projects"], "readwrite", async (store) => {
     const projects = store("projects");
     const row: ProjectRecord | undefined = await result(projects.get(id));

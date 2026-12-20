@@ -3,13 +3,49 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { createClient } from "@supabase/supabase-js";
 import {
-  downloadOriginal, GTFS_PART_BYTES, MAX_GTFS_BYTES, sourcePartSizes, storeCloudProject, uploadOriginal,
+  downloadOriginal, GTFS_PART_BYTES, MAX_GTFS_BYTES, readCloudFooterLogos, removeCloudOriginal, sourcePartSizes,
+  storeCloudProject, uploadOriginal, writeCloudFooterLogos,
 } from "../app/lib/emma-cloud.ts";
 
 const owner = "10000000-0000-4000-8000-000000000001";
 const other = "10000000-0000-4000-8000-000000000002";
 const project = "20000000-0000-4000-8000-000000000001";
 const sourceId = "30000000-0000-4000-8000-000000000001";
+
+test("stores reusable footer logos under the private account prefix, separate from GTFS files", async () => {
+  const uploaded = new Map();
+  const makeAccount = (id) => ({ id, client: { storage: { from: (bucket) => {
+    assert.equal(bucket, "emma-gtfs");
+    return {
+      exists: async (path) => ({ data: uploaded.has(path), error: null }),
+      upload: async (path, data, options) => {
+        assert.equal(path, `${id}/_settings/footer-logos.json`);
+        assert.equal(options.contentType, "application/octet-stream");
+        assert.equal(options.upsert, true);
+        uploaded.set(path, data);
+        return { error: null };
+      },
+      download: async (path) => ({ data: uploaded.get(path), error: null }),
+      remove: async (paths) => {
+        assert.deepEqual(paths, [`${id}/${project}/${sourceId}/0.part`]);
+        paths.forEach((path) => uploaded.delete(path));
+        return { error: null };
+      },
+    };
+  } } } });
+  const a = makeAccount(owner), b = makeAccount(other);
+  const empty = { left: "", right: "" };
+  const logos = { left: "data:image/svg+xml;base64,PHN2Zy8+", right: "" };
+  assert.deepEqual(await readCloudFooterLogos(a), empty);
+  await writeCloudFooterLogos(a, logos);
+  assert.deepEqual(await readCloudFooterLogos(a), logos);
+  assert.deepEqual(await readCloudFooterLogos(b), empty);
+  await assert.rejects(() => writeCloudFooterLogos(a, { ...logos, right: "https://example.test/logo.svg" }), /format compatible/);
+  await removeCloudOriginal(a, project, { id: sourceId, name: "GTFS.zip", bytes: 42 });
+  assert.deepEqual(await readCloudFooterLogos(a), logos);
+  await writeCloudFooterLogos(a, empty);
+  assert.deepEqual(await readCloudFooterLogos(a), empty);
+});
 
 test("saves the original GTFS in private bounded chunks and restores its exact bytes", async () => {
   const uploaded = new Map();
@@ -55,12 +91,16 @@ test("saves an edited snapshot without overwriting a newer edit in another sessi
   });
   const account = { client, id: owner };
   const snapshot = { version: 1, stops: [{ name: "Parada editada", times: ["07:02"] }] };
-  const saved = await storeCloudProject(account, project, null, "Títol", snapshot, null);
+  const folder = "50000000-0000-4000-8000-000000000001";
+  const saved = await storeCloudProject(account, project, null, "Títol triat", snapshot, null, folder);
   assert.deepEqual(saved, { id: project, updated_at });
   assert.equal(requests[0].body.user_id, owner);
+  assert.equal(requests[0].body.title, "Títol triat");
+  assert.equal(requests[0].body.folder_id, folder);
   assert.deepEqual(requests[0].body.snapshot, snapshot);
   await assert.rejects(() => storeCloudProject(account, project, saved, "Títol nou", snapshot, null), /altra sessió/);
   assert.equal(requests[1].method, "PATCH");
+  assert.deepEqual(requests[1].body, { snapshot, source: null });
   assert.equal(requests[1].url.searchParams.get("updated_at"), `eq.${updated_at}`);
   assert.equal(requests[1].url.searchParams.get("user_id"), `eq.${owner}`);
 });
@@ -106,10 +146,14 @@ test("the SQL migration isolates projects and original GTFS parts by authenticat
     assert.equal((await db.query("select * from storage.objects")).rows.length, 1);
     assert.equal((await db.query("update public.emma_projects set title = 'Editat' returning id")).rows.length, 1);
     assert.equal((await db.query("update storage.objects set content = 'Reintent' returning name")).rows.length, 1);
+    const logosPath = `${owner}/_settings/footer-logos.json`;
+    await db.query("insert into storage.objects values ('emma-gtfs', $1, 'logos')", [logosPath]);
+    assert.equal((await db.query("select name from storage.objects where name = $1", [logosPath])).rows.length, 1);
 
     await db.exec(`set request.jwt.claim.sub = '${other}';`);
     assert.equal((await db.query("select * from public.emma_projects")).rows.length, 0);
     assert.equal((await db.query("select * from storage.objects")).rows.length, 0);
+    await assert.rejects(db.query("insert into storage.objects values ('emma-gtfs', $1, 'logos')", [`${owner}/_settings/override.json`]), /row-level security/);
     assert.equal((await db.query("update public.emma_projects set title = 'No' returning id")).rows.length, 0);
     assert.equal((await db.query("update storage.objects set content = 'No' returning name")).rows.length, 0);
     await assert.rejects(db.query("insert into storage.objects values ('emma-gtfs', $1, 'No')", [`${owner}/${project}/${sourceId}/1.part`]), /row-level security/);
