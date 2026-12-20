@@ -327,6 +327,14 @@ button { cursor:pointer; }
 .editor-subheader .top-actions{flex-shrink:0}
 .empty-project-canvas{justify-content:flex-start}.empty-timetable{position:relative;display:grid;place-items:center;background:#fff}.empty-timetable:before{content:"";position:absolute;left:0;right:0;top:0;height:8px;background:linear-gradient(90deg,#008c81,#93d500)}.empty-sheet-upload{width:min(430px,64%);padding:46px 42px;border:1px dashed #aebbb5;border-radius:14px;background:#fbfcfb;display:flex;flex-direction:column;align-items:center;text-align:center}.empty-sheet-icon{width:48px;height:48px;margin-bottom:19px;border-radius:50%;display:grid;place-items:center;background:#e4f1d7;color:#477b22;font-size:25px;font-weight:300}.empty-sheet-upload>small{color:#006c61;font-size:12px;font-weight:800;letter-spacing:.08em}.empty-sheet-upload h2{margin:8px 0 10px;font-size:26px;letter-spacing:-.8px}.empty-sheet-upload p{max-width:345px;margin:0;color:#536b60;font-size:16px;line-height:1.55}.empty-sheet-upload button{margin-top:20px}.empty-sheet-upload em{margin-top:12px;color:#536b60;font-size:13px;font-style:normal}
 .paper-stack{overscroll-behavior:contain}
+.canvas-toolbar{gap:12px}
+.canvas-format{text-align:right;line-height:1.35}
+@media screen{
+  .canvas-area > .paper-stack{
+    background-image:radial-gradient(circle, rgb(43 90 76 / 18%) 1px, transparent 1.2px);
+    background-size:16px 16px;
+  }
+}
 .new-project-dialog{width:min(520px,calc(100vw - 32px));padding:28px;border:1px solid #dce2de;border-radius:15px;background:#fff;box-shadow:0 28px 80px #0c15113b}.new-project-dialog .dialog-icon{width:40px;height:40px;margin-bottom:22px;border-radius:50%;display:grid;place-items:center;background:#e7f2dc;color:#3d721c;font-size:21px}.new-project-dialog>small{color:#008c81;font-size:8px;font-weight:800;letter-spacing:1.4px}.new-project-dialog h2{margin:7px 0 9px;font-size:24px;letter-spacing:-.8px}.new-project-dialog>p{max-width:430px;margin:0;color:#65706c;font-size:12px;line-height:1.55}.dialog-actions{margin-top:28px;padding-top:18px;border-top:1px solid #e7ebe8;display:flex;justify-content:flex-end;gap:8px}.dialog-actions button{min-height:38px;padding:0 13px;border:1px solid #d7deda;border-radius:7px;background:#fff;font-size:10px;font-weight:700}.dialog-actions .danger{color:#ac1b25}.dialog-actions .confirm{border-color:#111817;background:#111817;color:#fff}
 .remove-stop-dialog{width:min(460px,calc(100vw - 32px))}.remove-stop-dialog .dialog-icon{background:#fbeaec;color:#b51d27;font-weight:800}.remove-stop-dialog>small{color:#b51d27}.remove-stop-dialog .dialog-actions .danger{border-color:#b51d27;background:#b51d27;color:#fff}.remove-stop-dialog>p b{color:#252c29}
 

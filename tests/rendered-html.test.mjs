@@ -176,6 +176,10 @@ test("keeps GTFS import, adaptive templates and pagination connected", async () 
   assert.match(css, /\.route-search-field/);
   assert.match(page, /lineTitle \|\| \[origin, destination\]/);
   assert.match(page, /setZoom/);
+  assert.match(page, /Redueix el zoom/);
+  assert.match(page, /Augmenta el zoom/);
+  assert.doesNotMatch(page, /Ajusta el full a la vista|<button>↗<\/button>/);
+  assert.match(css, /@media screen\s*\{\s*\.canvas-area > \.paper-stack\s*\{\s*background-image:radial-gradient/);
   assert.match(css, /paper-stack/);
   assert.match(css, /panel-scroll[^}]*overflow-y:auto/);
   assert.match(css, /--preview-zoom/);

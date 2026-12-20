@@ -1505,8 +1505,7 @@ function Editor({ account, onDemoAccount }: { account: EmmaAccount | null; onDem
               <span aria-live="polite">{zoom}%</span>
               <button onClick={() => setZoom((value) => Math.min(148, value + 10))} disabled={zoom >= 148} aria-label="Augmenta el zoom" title="Augmenta el zoom">＋</button>
             </div>
-            <span>{layoutNames[layout]} · {effectiveCircular ? "Circular" : "Normal"} · {useFrequency ? "Freqüències" : "Exacte"}</span>
-            <div><button onClick={() => setZoom(78)} aria-label="Ajusta el full a la vista" title="Ajusta el full a la vista">⌗</button><button>↗</button></div>
+            <span className="canvas-format">{layoutNames[layout]} · {effectiveCircular ? "Circular" : "Normal"} · {useFrequency ? "Freqüències" : "Exacte"}</span>
           </div>
           <div ref={paperStackRef} className={`paper-stack layout-${effectiveLayout}${stops.length ? "" : " empty-project-canvas"}`} style={{ "--preview-zoom": zoom / 100, "--preview-width": `${8 * zoom}px`, "--preview-height": `${11.312 * zoom}px` } as React.CSSProperties}>
             {!stops.length ? <div className="paper-wrap empty-paper-wrap"><article className="timetable empty-timetable">
