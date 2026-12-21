@@ -20,6 +20,7 @@ test("server-renders the Emma GTFS product shell", async () => {
   const html = await response.text();
   assert.match(html, /<html lang="ca">/i);
   assert.match(html, /<title>Emma — Generador d’horaris de bus<\/title>/i);
+  assert.match(html, /<link rel="icon" href="\/favicon\.ico" type="image\/x-icon"/);
   if (process.env.NEXT_PUBLIC_EMMA_SUPABASE_URL && process.env.NEXT_PUBLIC_EMMA_SUPABASE_PUBLISHABLE_KEY) {
     assert.match(html, /Entra a l’Emma/);
     assert.match(html, /Continua sense compte/);
@@ -44,6 +45,7 @@ test("renders the public privacy notice with Emma’s navigation and no sign-in 
   assert.equal(response.status, 200);
   const html = await response.text();
   assert.match(html, /<title>Privacitat i condicions d’ús — Emma<\/title>/);
+  assert.match(html, /<link rel="icon" href="\/favicon\.ico" type="image\/x-icon"/);
   assert.match(html, /Avís provisional · Eina en fase de desenvolupament/);
   assert.match(html, /dades personals de tercers/);
   assert.match(html, /https:\/\/www\.atm\.cat\/politica-de-privacitat/);
