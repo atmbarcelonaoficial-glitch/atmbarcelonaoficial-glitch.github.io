@@ -6,9 +6,10 @@ import { deleteDemoAccount } from "./emma-demo";
 import { EmmaInfoHeading, EmmaPanel, EmmaProfileHeading } from "./emma-workspace";
 import { cloudEmailAuthEnabled, cloudSupportEnabled, type CloudAccount } from "./emma-cloud";
 
-export function EmmaSupport({ account, viewerEmail }: { account: EmmaAccount; viewerEmail?: never } | { account?: never; viewerEmail: string }) {
+export function EmmaSupport({ account, viewerEmail }: { account: EmmaAccount; viewerEmail?: never } | { account?: never; viewerEmail?: string }) {
   const demo = account && "demo" in account;
-  const available = Boolean(demo || cloudSupportEnabled);
+  const guest = !account && viewerEmail === undefined;
+  const available = !guest && Boolean(demo || cloudSupportEnabled);
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
   const [state, setState] = useState<"idle" | "sending" | "sent" | "error">("idle");
@@ -47,7 +48,7 @@ export function EmmaSupport({ account, viewerEmail }: { account: EmmaAccount; vi
 
   return <section className="emma-info-page" aria-labelledby="emma-support-title">
     <EmmaInfoHeading label="ATENCIÓ I AJUDA" title="Necessites ajuda?" titleId="emma-support-title"
-      description={available ? "Tens un dubte o has detectat un problema? Explica’ns què necessites." : "El formulari de contacte no està actiu durant la versió pilot."} />
+      description={guest ? "Inicia sessió per contactar amb l’equip d’Emma." : available ? "Tens un dubte o has detectat un problema? Explica’ns què necessites." : "El formulari de contacte no està actiu durant la versió pilot."} />
     {available && <form className="emma-settings-form emma-support-form" onSubmit={send}>
       <label>Correu de resposta<input type="email" readOnly value={account?.email ?? viewerEmail ?? ""} /></label>
       <label>Assumpte<input required minLength={3} maxLength={120} value={subject}

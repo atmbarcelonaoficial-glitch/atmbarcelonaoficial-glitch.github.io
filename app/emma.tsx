@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as XLSX from "xlsx";
 import { EmmaAuth, type EmmaAccount } from "./lib/emma-auth";
+import { avatarInitial } from "./lib/emma-avatar";
 import { endDemoSession, guestWorkspace, readDemoFooterLogos, readDemoProject, storeDemoProject, writeDemoFooterLogos, type DemoAccount } from "./lib/emma-demo";
 import { emptyFooterLogos, logoMimeTypes, maxLogoBytes, validFooterLogo } from "./lib/emma-brand";
 import { defaultEditorPanel, EditorSidebar, restoreEditorPanel, type EditorPanel } from "./lib/emma-editor-sidebar";
@@ -1134,7 +1135,7 @@ function Editor({ account, onDemoAccount, privacyEntry, onLeavePrivacyEntry }: {
   };
 
   const navigateAccount = (target: Exclude<EmmaScreen, "editor">) => {
-    if ((!account && target !== "library" && target !== "privacy") || busyEditor || savingRef.current || target === screen) return;
+    if ((!account && (target === "profile" || target === "admin")) || busyEditor || savingRef.current || target === screen) return;
     setProjectListError("");
     setScreen(target);
   };
@@ -1321,11 +1322,11 @@ function Editor({ account, onDemoAccount, privacyEntry, onLeavePrivacyEntry }: {
       if (saveDialog.after) performProjectAction(saveDialog.after);
     }} />;
 
-  if (screen === "library" || screen === "privacy" || (account && screen !== "editor")) return <main className="emma-personal-shell">
+  if (screen !== "editor") return <main className="emma-personal-shell">
     {siteHeader}
     {cloudError && !projectModalOpen && <p className="emma-cloud-banner" role="alert">{cloudError}</p>}
     <div inert={projectModalOpen}>
-      {screen === "support" && account ? <EmmaSupport account={account} />
+      {screen === "support" ? account ? <EmmaSupport account={account} /> : <EmmaSupport />
         : screen === "about" ? <EmmaAbout />
         : screen === "privacy" ? <EmmaPrivacyContent />
         : screen === "admin" && account ? demo || ("client" in account && isAdmin)
@@ -1744,6 +1745,7 @@ function SiteHeader({ account, onEditor, editorLabel = "Emma — Ves al creador 
   const menuRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const demo = account && "demo" in account ? account : null;
+  const menuLabel = account ? "Menú de perfil" : "Menú de convidat";
 
   useEffect(() => {
     if (!open) return;
@@ -1775,25 +1777,33 @@ function SiteHeader({ account, onEditor, editorLabel = "Emma — Ves al creador 
     <div className="emma-site-actions">
       {onNewProject && <button className={`emma-site-new ${screen === "library" || screen === "editor" ? "emma-ui-plain" : "emma-ui-primary"}`}
         type="button" disabled={busy} onClick={onNewProject}><EmmaIcon name="plus" /> Nou projecte</button>}
-      {!account && cloudEnabled && <a className="emma-ui-plain emma-site-login" href="/">Inicia sessió</a>}
-      {account && <div className="emma-user-menu" ref={menuRef} onBlur={(event) => {
-      if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
-    }}>
-      <button className="emma-user-toggle" ref={toggleRef} type="button" aria-label="Menú de perfil" title="Menú de perfil"
-        aria-expanded={open && !busy} aria-controls="emma-profile-menu" disabled={busy} onClick={() => setOpen(!open)}><EmmaIcon name="user" /></button>
-      <nav className="emma-user-popover" id="emma-profile-menu" aria-label="Menú de perfil" hidden={!open || busy}>
-        {demo && <span className="emma-user-demo">Demo local</span>}
-        {onProfile && <button type="button" onClick={() => act(onProfile)} aria-current={screen === "profile" ? "page" : undefined}><EmmaIcon name="user" /> El meu compte</button>}
-        {onProjects && <button type="button" onClick={() => act(onProjects)} aria-current={screen === "library" ? "page" : undefined}><EmmaIcon name="folder" /> Els meus projectes</button>}
+      <div className="emma-user-menu" ref={menuRef} onBlur={(event) => {
+        if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}>
+      <button className={`emma-user-toggle${account ? "" : " emma-user-guest"}`} ref={toggleRef} type="button" aria-label={menuLabel} title={menuLabel}
+        aria-expanded={open && !busy} aria-controls="emma-profile-menu" disabled={busy} onClick={() => setOpen(!open)}>
+        {account ? <span className="emma-user-initial" aria-hidden="true">{avatarInitial(account)}</span> : <EmmaIcon name="ghost" />}
+      </button>
+      <nav className="emma-user-popover" id="emma-profile-menu" aria-label={menuLabel} hidden={!open || busy}>
+        {demo ? <span className="emma-user-demo">Demo local</span> : !account && <span className="emma-user-demo">Mode convidat</span>}
+        {(!account || onProfile) && <button type="button" disabled={!account} onClick={account && onProfile ? () => act(onProfile) : undefined}
+          aria-current={account && screen === "profile" ? "page" : undefined}><EmmaIcon name="user" /> El meu compte</button>}
+        {(!account || onProjects) && <button type="button" disabled={!account} onClick={account && onProjects ? () => act(onProjects) : undefined}
+          aria-current={account && screen === "library" ? "page" : undefined}><EmmaIcon name="folder" /> Els meus projectes</button>}
         {onSupport && <button type="button" onClick={() => act(onSupport)} aria-current={screen === "support" ? "page" : undefined}><EmmaIcon name="help" /> Atenció i ajuda</button>}
         {onAbout && <button type="button" onClick={() => act(onAbout)} aria-current={screen === "about" ? "page" : undefined}><EmmaIcon name="about" /> El projecte</button>}
         {onPrivacy && <button type="button" onClick={() => act(onPrivacy)} aria-current={screen === "privacy" ? "page" : undefined}><EmmaIcon name="about" /> Privacitat i condicions d’ús</button>}
-        {onAdmin && <button type="button" onClick={() => act(onAdmin)} aria-current={screen === "admin" ? "page" : undefined}><EmmaIcon name="grid" /> {demo ? "Administració (demo)" : "Administració"}</button>}
-        {(onSignOut || onDelete) && <div className="emma-user-divider" />}
-        {onSignOut && <button type="button" onClick={() => act(onSignOut)}><EmmaIcon name="logout" /> Tanca la sessió</button>}
-        {onDelete && <button type="button" className="emma-user-danger" onClick={() => act(onDelete)}><EmmaIcon name="trash" /> Elimina el compte</button>}
+        {account && onAdmin && <button type="button" onClick={() => act(onAdmin)} aria-current={screen === "admin" ? "page" : undefined}><EmmaIcon name="grid" /> {demo ? "Administració (demo)" : "Administració"}</button>}
+        {account ? <>
+          {(onSignOut || onDelete) && <div className="emma-user-divider" />}
+          {onSignOut && <button type="button" onClick={() => act(onSignOut)}><EmmaIcon name="logout" /> Tanca la sessió</button>}
+          {onDelete && <button type="button" className="emma-user-danger" onClick={() => act(onDelete)}><EmmaIcon name="trash" /> Elimina el compte</button>}
+        </> : cloudEnabled && <>
+          <div className="emma-user-divider" />
+          <a href="/"><EmmaIcon name="user" /> Inicia sessió</a>
+        </>}
       </nav>
-      </div>}
+      </div>
     </div>
   </header>;
 }

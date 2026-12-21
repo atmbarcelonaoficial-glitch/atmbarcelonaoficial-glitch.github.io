@@ -467,7 +467,6 @@ body.pdf-exporting .sheet-footer .logo-slot.empty{border-color:transparent!impor
 .emma-auth-card label input{display:block;margin:6px 0 12px}
 .emma-auth-card button.emma-auth-switch{margin-top:5px;border-color:transparent;background:none;color:#006c61}
 .emma-auth-privacy{display:block;width:fit-content;margin:16px auto 0;color:#315b50;font-size:.875rem;text-underline-offset:.2em}
-.emma-privacy-home,.emma-site-login{text-decoration:none}
 .emma-personal-shell{height:100dvh;overflow:auto;background:#f7f9f7;color:#17221e}
 .emma-personal-shell .site-header{position:sticky;top:0}
 .site-header button.site-logo{min-height:40px;min-width:0;padding:0;border:0;border-radius:5px;background:none;text-align:left;white-space:nowrap}
@@ -481,10 +480,14 @@ body.pdf-exporting .sheet-footer .logo-slot.empty{border-color:transparent!impor
 .emma-user-toggle{display:grid;place-items:center;width:40px;height:40px;padding:0;border:1px solid #d6e5dc;border-radius:50%;background:#edf5ef;color:#205d51}
 .emma-user-toggle:hover,.emma-user-toggle[aria-expanded="true"]{border-color:#b4d2c2;background:#dceee4}
 .emma-user-toggle:disabled{opacity:.55;cursor:not-allowed}
+.emma-user-initial{font-size:16px;line-height:1;font-weight:700}
+.emma-user-toggle.emma-user-guest{border-color:#dce4df;background:#f1f5f2;color:#53665c}
+.emma-user-toggle.emma-user-guest:is(:hover,[aria-expanded="true"]){border-color:#cdd8d0;background:#e8eeea}
 .emma-user-popover{position:absolute;z-index:50;top:calc(100% + 8px);right:0;width:min(236px,calc(100vw - 32px));padding:6px;border:1px solid #dce8df;border-radius:12px;background:#fff;box-shadow:0 12px 30px #17372b1f}
 .emma-user-popover :is(button,a){width:100%;min-height:40px;display:flex;align-items:center;gap:9px;padding:7px 10px;border:0;border-radius:6px;background:none;color:#243b32;text-align:left;text-decoration:none;font:inherit;font-size:14px}
 .emma-user-popover :is(button,a) svg{width:17px;height:17px;flex:none;color:#4d7669}
-.emma-user-popover :is(button,a):hover,.emma-user-popover button[aria-current="page"]{background:#edf5ef;color:#154f43}
+.emma-user-popover :is(button:not(:disabled),a):hover,.emma-user-popover button[aria-current="page"]{background:#edf5ef;color:#154f43}
+.emma-user-popover button:disabled,.emma-user-popover button:disabled svg{color:#7b8680;cursor:not-allowed}
 .emma-user-popover button.emma-user-danger,.emma-user-popover button.emma-user-danger svg{color:#972d35}
 .emma-user-popover button.emma-user-danger:hover{background:#fff1f2}
 .emma-user-divider{height:1px;margin:5px 3px;background:#e6ede7}

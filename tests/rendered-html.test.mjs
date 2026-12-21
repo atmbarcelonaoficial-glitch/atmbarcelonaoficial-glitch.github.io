@@ -28,6 +28,9 @@ test("server-renders the Emma GTFS product shell", async () => {
     return;
   }
   assert.match(html, /Creador d’horaris/i);
+  assert.match(html, /aria-label="Menú de convidat"/);
+  assert.match(html, /<button type="button" disabled=""[^>]*>[^<]*<svg[^>]*>.*?<\/svg> El meu compte<\/button>/);
+  assert.match(html, /<button type="button" disabled=""[^>]*>[^<]*<svg[^>]*>.*?<\/svg> Els meus projectes<\/button>/);
   assert.match(html, /Eina d’horaris/i);
   assert.match(html, /Comença amb un fitxer GTFS/i);
   assert.match(html, /Puja un GTFS\.zip/i);
