@@ -69,12 +69,13 @@ export function EmmaSupport({ account, viewerEmail }: { account: EmmaAccount; vi
 
 export function EmmaAbout() {
   return <section className="emma-info-page" aria-labelledby="emma-about-title">
-    <EmmaInfoHeading label="EL PROJECTE" title="Emma, què és?" titleId="emma-about-title"
-      description="Lorem ipsum dolor sit amet, consectetur adipiscing elit. Integer nec odio, praesent libero." />
+    <EmmaInfoHeading label="EL PROJECTE" title="Emma, què és?" titleId="emma-about-title" />
     <div className="emma-about-columns">
       <div>
-        <p>Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed cursus ante dapibus diam. Sed nisi. Nulla quis sem at nibh elementum imperdiet. Duis sagittis ipsum.</p>
-        <p>Praesent mauris. Fusce nec tellus sed augue semper porta. Mauris massa. Vestibulum lacinia arcu eget nulla. Class aptent taciti sociosqu ad litora torquent per conubia nostra.</p>
+        <p>Emma és una eina digital que facilita la generació de materials d’informació del transport públic a partir de dades GTFS, combinant diagrames de línia i horaris d’autobús en una mateixa composició gràfica.</p>
+        <p>El projecte té com a objectiu simplificar i agilitzar els processos de treball dels operadors de transport, automatitzant la generació de materials i oferint un ampli ventall d’opcions de personalització per adaptar el model d’informació a les necessitats de cada servei.</p>
+        <p>L’eina permet exportar les composicions en format vectorial i PDF, generant arxius preparats per a la impressió i facilitant l’actualització dels materials.</p>
+        <p>Emma aposta per una informació més clara, accessible i coherent per a les persones usuàries del transport públic, alhora que optimitza els recursos i redueix els temps de producció dels operadors.</p>
       </div>
       <figure><img src="/emma-project-placeholder.svg" width="640" height="480" alt="Il·lustració provisional d’un recorregut i una taula d’horaris" /></figure>
     </div>
