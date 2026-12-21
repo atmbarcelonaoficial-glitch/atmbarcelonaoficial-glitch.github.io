@@ -39,7 +39,7 @@ test("server-renders the Emma GTFS product shell", async () => {
   assert.doesNotMatch(html, />Inici<|>Projectes<|>Contacte</i);
 });
 
-test("renders the provisional privacy notice without an account", async () => {
+test("renders the public privacy notice with Emma’s navigation and no sign-in wall", async () => {
   const response = await render("/privacitat/");
   assert.equal(response.status, 200);
   const html = await response.text();
@@ -47,12 +47,15 @@ test("renders the provisional privacy notice without an account", async () => {
   assert.match(html, /Avís provisional · Eina en fase de desenvolupament/);
   assert.match(html, /dades personals de tercers/);
   assert.match(html, /https:\/\/www\.atm\.cat\/politica-de-privacitat/);
+  assert.match(html, /<header class="site-header"/);
+  assert.match(html, /aria-label="Emma — Ves al creador d’horaris"/);
+  assert.match(html, /Nou projecte/);
   assert.doesNotMatch(html, /Entra a l’Emma/);
 });
 
 test("keeps GTFS import, adaptive templates and pagination connected", async () => {
   const [page, gtfs, css, packageJson] = await Promise.all([
-    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/emma.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/lib/gtfs.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
     readFile(new URL("../package.json", import.meta.url), "utf8"),
@@ -60,6 +63,8 @@ test("keeps GTFS import, adaptive templates and pagination connected", async () 
   assert.match(packageJson, /"fflate": "0\.7\.5"/);
   assert.match(packageJson, /"html2canvas"/);
   assert.match(packageJson, /"jspdf"/);
+  assert.match(page, /onPrivacy=\{\(\) => navigateAccount\("privacy"\)\}/);
+  assert.match(page, /screen === "privacy" \? <EmmaPrivacyContent \/>/);
   assert.match(gtfs, /discoverGtfsFeeds/);
   assert.match(gtfs, /importLine/);
   assert.match(gtfs, /validateGtfsEntries/);
@@ -131,12 +136,13 @@ test("keeps GTFS import, adaptive templates and pagination connected", async () 
   assert.match(page, /isTerminal = i === 0 \|\| i === stops\.length - 1/);
   assert.match(page, /is-terminal/);
   assert.match(page, /Visió general/);
-  assert.match(page, /const defaultGeneralView = true/);
   assert.match(page, /useState\(defaultGeneralView\)/);
   assert.match(page, /setGeneralView\(defaultGeneralView\)/);
   assert.match(page, /Disseny per parada/);
   assert.match(page, /aria-labelledby="emma-stop-design-title"[^>]+aria-checked=\{!generalView\}/);
-  assert.match(page, /setGeneralView\(data\.generalView\)/);
+  assert.match(page, /const savedGeneralView = restoreGeneralView\(data\.generalView\)/);
+  assert.match(page, /setGeneralView\(savedGeneralView\)/);
+  assert.match(page, /generalView: savedGeneralView/);
   assert.match(page, /generalView \? 1 : periodVariants\.reduce/);
   assert.match(page, /const pagesToExport = generalView \? currentRenderedVersions : allRenderedVersions/);
   assert.match(page, /setExportPage\(pagesToExport\[index\]\)/);

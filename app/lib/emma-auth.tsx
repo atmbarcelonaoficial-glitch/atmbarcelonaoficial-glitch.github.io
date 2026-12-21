@@ -13,7 +13,10 @@ function authReturnUrl() {
   return new URL(window.location.pathname, window.location.origin).href;
 }
 
-export function EmmaAuth({ children }: { children: (account: EmmaAccount | null, onDemoAccount: (account: DemoAccount | null) => void) => ReactNode }) {
+export function EmmaAuth({ children, publicFallback }: {
+  children: (account: EmmaAccount | null, onDemoAccount: (account: DemoAccount | null) => void) => ReactNode;
+  publicFallback?: ReactNode;
+}) {
   const [account, setAccount] = useState<EmmaAccount | null>(null);
   const [ready, setReady] = useState(false);
   const [configError, setConfigError] = useState("");
@@ -59,6 +62,7 @@ export function EmmaAuth({ children }: { children: (account: EmmaAccount | null,
   }, []);
 
   if ((!cloudEnabled && !preview) || account || guest) return children(account, setAccount);
+  if (publicFallback) return publicFallback;
   return <main className="emma-auth-shell">
     <section className="emma-auth-card" aria-labelledby="emma-auth-title">
       <header className="emma-auth-brand">
@@ -72,7 +76,7 @@ export function EmmaAuth({ children }: { children: (account: EmmaAccount | null,
         {!ready ? <p role="status">Comprovant la sessió…</p> : configError ? <p role="alert">{configError}</p>
           : <EmmaSignIn onDemoAccount={preview ? setAccount : undefined} />}
         {!preview && <button className="emma-auth-switch" type="button" disabled={!ready} onClick={() => setGuest(true)}>Continua sense compte</button>}
-        <a className="emma-auth-privacy" href="/privacitat/" target="_blank" rel="noopener noreferrer">Privacitat i condicions d’ús</a>
+        <a className="emma-auth-privacy" href="/privacitat/">Privacitat i condicions d’ús</a>
       </div>
     </section>
   </main>;
